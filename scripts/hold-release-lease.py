@@ -22,6 +22,9 @@ SAFE_FAILURE_CODES = frozenset({
     "top_cache_lease_lost",
     "proof_lease_timeout",
 })
+SAFE_TRACE_FILES = frozenset({
+    "hold-release-lease.py", "controller.py", "paired_offline.py", "root_guard.py",
+})
 
 
 def failure_code(error):
@@ -33,7 +36,15 @@ def failure_code(error):
         return f"database_sqlstate_{sqlstate}"
     error_name = type(error).__name__
     if re.fullmatch(r"[A-Za-z][A-Za-z0-9]{0,63}", error_name):
-        return f"exception_{error_name}"
+        frames = []
+        trace = error.__traceback__
+        while trace:
+            name = Path(trace.tb_frame.f_code.co_filename).name
+            if name in SAFE_TRACE_FILES:
+                frames.append(f"{name.removesuffix('.py').replace('-', '_')}_{trace.tb_lineno}")
+            trace = trace.tb_next
+        origin = "_".join(frames[-2:])
+        return f"exception_{error_name}_{origin}" if origin else f"exception_{error_name}"
     return "lease_unknown_error"
 
 
