@@ -135,8 +135,8 @@ class ComposeTests(unittest.TestCase):
                 for key, name, digit in [('BACKEND_IMAGE', 'api', '1'), ('SHOP_IMAGE', 'shop', '2'),
                                          ('ADMIN_APP_IMAGE', 'admin', '3')]}
         pins.update(
-            CADDY_IMAGE='caddy@sha256:af32e97399febea808609119bb21544d0265c58a02836576e32a2d082c262c17',
-            POSTGRES_IMAGE='postgres@sha256:721873c34ceb9f8d8fc265984940dc982404c105f19ad51be9fdc5970a6080ea')
+            CADDY_IMAGE='caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0',
+            POSTGRES_IMAGE='postgres@sha256:f2f98726820d0342055351c6e9d36e705f5bfffb3dd53ff556325114b08afb6d')
         result = subprocess.run(self.command, env={**self.env, **pins}, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         services = json.loads(result.stdout)['services']
@@ -168,8 +168,8 @@ class ComposeTests(unittest.TestCase):
             result = subprocess.run(command, env=env, capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         services = json.loads(result.stdout)['services']
-        self.assertEqual(services['caddy']['image'], 'caddy:2.8-alpine')
-        self.assertEqual(services['postgres']['image'], 'postgres:16-alpine')
+        self.assertEqual(services['caddy']['image'], 'caddy:2.11.9-alpine')
+        self.assertEqual(services['postgres']['image'], 'postgres:16.16-alpine3.24')
 
     def test_owner_and_release_service_are_separate(self):
         api, migration = (self.config['services'][name] for name in ('backend', 'migrate'))

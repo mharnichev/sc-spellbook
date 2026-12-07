@@ -85,16 +85,20 @@ def verify(root, project):
 if __name__ == '__main__':
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--pins-only', action='store_true')
+    parser.add_argument('--print-pin', choices=sorted(set(SERVICES.values())))
     parser.add_argument('root', nargs='?', type=Path, default=Path(__file__).resolve().parents[1])
     args = parser.parse_args()
     try:
         root = args.root.resolve()
-        if args.pins_only:
-            pins(root / 'versions/production.env')
+        if args.pins_only or args.print_pin:
+            values = pins(root / 'versions/production.env')
         else:
             verify(root, os.environ.get('COMPOSE_PROJECT_NAME', 'soulcuts'))
     except (VerificationError, OSError, ValueError):
         # Do not expose Docker stderr, file contents, environment or references.
         print('Deployed image verification failed; release acceptance refused.', file=sys.stderr)
         raise SystemExit(1)
-    print('Release image pins validated.' if args.pins_only else 'Release image IDs match all eight running services.')
+    if args.print_pin:
+        print(values[args.print_pin])
+    else:
+        print('Release image pins validated.' if args.pins_only else 'Release image IDs match all eight running services.')

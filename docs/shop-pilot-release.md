@@ -1,15 +1,15 @@
 # Closed Shop pilot infrastructure
 
 Local implementation based on production infra `02184c0`. Not production approval.
-No production image pins have changed. `SHOP_IMAGE` is deliberately required with
+This PR refreshes only the Caddy and PostgreSQL image references; it does not deploy them.
+`SHOP_IMAGE` is deliberately required with
 no default: select and pin the accepted immutable candidate in a later release.
 Image references are passed opaquely to Compose; `ghcr.io/repo@sha256:<digest>`
 is supported for BE/Shop/admin, including migration and reminder services. No
 deployment parser assumes a colon-SHA tag. Keep existing public/blog pins bytewise.
-Compose also accepts POSTGRES_IMAGE and CADDY_IMAGE. Local defaults remain
-postgres:16-alpine and caddy:2.8-alpine; before production use, primary must pin
-the currently running engine digests in versions/production.env so release pulls
-cannot silently upgrade the engines. This change does not write those pins.
+Compose also accepts POSTGRES_IMAGE and CADDY_IMAGE. Its defaults use
+postgres:16.16-alpine3.24 and caddy:2.11.9-alpine; production uses the
+multi-platform manifest digests in versions/production.env.
 The existing backend pin is deliberately rejected by the 0129/module preflight.
 Copy the backend example Dockerfile/start.sh contract into the accepted BE build;
 Compose runs the candidate image's `/app/scripts/start.sh`, not an infra bind mount.
