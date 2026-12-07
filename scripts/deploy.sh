@@ -51,6 +51,10 @@ start_cutover_lease() {
       export CUTOVER_LEASE_PID="${BASH_REMATCH[1]}" CUTOVER_LEASE_START_US="${BASH_REMATCH[2]}"
       return
     fi
+    if [[ "$line" =~ ^LEASE_FAILURE=([A-Za-z0-9_]+)$ ]]; then
+      echo "Paired database lease failure code: ${BASH_REMATCH[1]}" >&2
+      break
+    fi
     kill -0 "${lease_pid}" 2>/dev/null || break
     sleep 1
   done
