@@ -23,6 +23,16 @@ class CutoverTests(unittest.TestCase):
     def setUpClass(cls):
         SPEC.loader.exec_module(MODULE)
 
+    def test_schema_pair_targets_revocable_account_sessions(self):
+        result = subprocess.run(
+            [sys.executable, str(SCRIPT), 'schema-pair'], capture_output=True, text=True,
+        )
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(
+            result.stdout.strip(),
+            '0172_master_email_verification 0173_account_sessions',
+        )
+
     def test_flag_edit_preserves_every_other_byte(self):
         original = b'# private\r\nSECRET_KEY=synthetic\r\nMASTER_MONO_INVOICE_CREATE_ENABLED=true # retained\r\nOTHER=false\r\n'
         paused = MODULE.paused_env(original)

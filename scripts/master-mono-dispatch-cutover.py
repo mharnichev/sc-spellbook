@@ -14,8 +14,8 @@ import tempfile
 import time
 
 
-SOURCE = '0169_barbershop_price_override'
-HEAD = '0172_master_email_verification'
+SOURCE = '0172_master_email_verification'
+HEAD = '0173_account_sessions'
 FLAG = 'MASTER_MONO_INVOICE_CREATE_ENABLED'
 REFUND_FLAG = 'SHOP_MONO_CHECKBOX_REFUNDS_ENABLED'
 CHECKOUT_FLAGS = ('SHOP_CHECKOUT_ENABLED', 'SHOP_CHECKOUT_PILOT_ENABLED')
