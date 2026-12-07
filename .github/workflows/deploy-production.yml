@@ -210,7 +210,9 @@ jobs:
           import importlib.util
           import json
           from pathlib import Path
+          import re
           import subprocess
+          import time
 
           release = Path('/opt/soulcuts/releases/20261207T112130Z-52746e7')
           script = release / 'scripts/master-mono-dispatch-cutover.py'
@@ -228,9 +230,15 @@ jobs:
               print('cutover_configuration_guard=failed_' + type(error).__name__)
           try:
               command = ['docker', 'exec', '-i', 'soulcuts-postgres-1', 'sh', '-ec',
-                         'exec psql -X -q -A -t -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"']
+                         'exec psql -X -q -A -t -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -U "$POSTGRES_USER" -d "$POSTGRES_DB"']
+              started = time.monotonic()
               result = subprocess.run(command, input=module.snapshot_sql().encode(), stdout=subprocess.PIPE,
-                                      stderr=subprocess.PIPE, timeout=15, check=True)
+                                      stderr=subprocess.PIPE, timeout=15)
+              print('cutover_baseline_duration_seconds=' + str(round(time.monotonic() - started, 1)))
+              if result.returncode:
+                  match = re.search(rb'ERROR:\s+([0-9A-Z]{5})(?:\s|$)', result.stderr)
+                  print('cutover_baseline_sqlstate=' + (match.group(1).decode() if match else 'unavailable'))
+                  raise RuntimeError('baseline_query_failed')
               baseline = json.loads(result.stdout)
               print('cutover_historical_open_requests_match=' + str(
                   [(row['id'], row['order_id']) for row in baseline['unresolved']] == [(1, 3), (2, 4)]).lower())
