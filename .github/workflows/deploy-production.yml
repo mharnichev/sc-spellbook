@@ -158,6 +158,16 @@ jobs:
             printf 'current_release=unavailable\n'
             mark_partial critical
           fi
+          if [[ -e "$app/release.lock" || -L "$app/release.lock" ]]; then
+            printf 'release_lock_present=true\n'
+          else
+            printf 'release_lock_present=false\n'
+          fi
+          if [[ -f "$app/backend-recovery-required" ]]; then
+            printf 'recovery_marker_present=true\n'
+          else
+            printf 'recovery_marker_present=false\n'
+          fi
 
           if host_kernel="$(uname -sr 2>/dev/null)"; then
             printf 'host_kernel=%s\n' "$host_kernel"
@@ -230,6 +240,18 @@ jobs:
           WHERE locktype = 'advisory'
           ORDER BY pid, classid, objid, objsubid
           LIMIT 32;
+          SELECT 'target_advisory_lock=' || l.objid::text || '|pid=' || l.pid::text ||
+                 '|state=' || COALESCE(a.state, 'unavailable') ||
+                 '|backend_type=' || COALESCE(a.backend_type, 'unavailable') ||
+                 '|transaction_age_seconds=' || COALESCE(floor(EXTRACT(EPOCH FROM (clock_timestamp() - a.xact_start)))::bigint::text, 'none') ||
+                 '|query_start_age_seconds=' || COALESCE(floor(EXTRACT(EPOCH FROM (clock_timestamp() - a.query_start)))::bigint::text, 'none')
+          FROM pg_locks AS l
+          LEFT JOIN pg_stat_activity AS a ON a.pid = l.pid
+          WHERE l.locktype = 'advisory'
+            AND l.granted
+            AND l.classid = 1396919372::oid
+            AND l.objid IN (1, 13)
+          ORDER BY l.objid, l.pid;
           COMMIT;
           SQL
           then

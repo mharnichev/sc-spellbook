@@ -68,8 +68,27 @@ class ProductionDiagnosticsWorkflowTests(unittest.TestCase):
         sql = remote[sql_start:sql_end]
         self.assertRegex(sql, r'(?m)^SELECT ')
         self.assertIn('FROM pg_locks', sql)
-        self.assertNotIn('pg_stat_activity', sql)
+        self.assertIn('LEFT JOIN pg_stat_activity AS a ON a.pid = l.pid', sql)
         self.assertIn("SELECT 'advisory_lock_rows_truncated=' || (count(*) > 32)::text", sql)
+        self.assertIn('l.classid = 1396919372::oid', sql)
+        self.assertIn('l.objid IN (1, 13)', sql)
+        for field in ('a.state', 'a.backend_type', 'a.xact_start', 'a.query_start'):
+            self.assertIn(field, sql)
+        for private_field in ('application_name', 'client_addr', 'usename'):
+            self.assertNotIn(private_field, sql)
+        self.assertIsNone(re.search(r'\bquery\b', sql, re.IGNORECASE))
+
+    def test_release_lock_and_recovery_marker_are_boolean_only(self):
+        script = run_script(job_block('diagnose'))
+        start = script.index("<<'REMOTE'\n") + len("<<'REMOTE'\n")
+        end = script.index('\nREMOTE', start)
+        remote = script[start:end]
+
+        self.assertIn('release_lock_present=true', remote)
+        self.assertIn('release_lock_present=false', remote)
+        self.assertIn('recovery_marker_present=true', remote)
+        self.assertIn('recovery_marker_present=false', remote)
+        self.assertNotRegex(remote, r'(?m)^\s*(cat|sed|awk)\s+.*(release\.lock|backend-recovery-required)')
 
     def test_missing_critical_diagnostic_data_marks_partial_and_fails(self):
         script = run_script(job_block('diagnose'))
