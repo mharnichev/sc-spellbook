@@ -4,6 +4,7 @@ import argparse
 import json
 import os
 from pathlib import Path
+import re
 import signal
 import sys
 import time
@@ -11,6 +12,28 @@ import time
 
 PACKAGE = Path("/usr/local/libexec/sc-recovery-5f4ba45-v2")
 APP = Path("/opt/soulcuts")
+SAFE_FAILURE_CODES = frozenset({
+    "invalid_lease_owner_or_duration",
+    "invalid_lease_release",
+    "docker_override_refused",
+    "wrong_postgres_service",
+    "wrong_release_database",
+    "top_cache_lease_busy",
+    "top_cache_lease_lost",
+})
+
+
+def failure_code(error):
+    reason = error.args[0] if error.args else None
+    if isinstance(error, RuntimeError) and isinstance(reason, str) and reason in SAFE_FAILURE_CODES:
+        return reason
+    sqlstate = getattr(error, "sqlstate", None)
+    if isinstance(sqlstate, str) and re.fullmatch(r"[0-9A-Z]{5}", sqlstate):
+        return f"database_sqlstate_{sqlstate}"
+    error_name = type(error).__name__
+    if re.fullmatch(r"[A-Za-z][A-Za-z0-9]{0,63}", error_name):
+        return f"exception_{error_name}"
+    return "lease_unknown_error"
 
 
 def stop(_signum, _frame):
@@ -68,5 +91,6 @@ if __name__ == "__main__":
         hold(parser.parse_args())
     except InterruptedError:
         print("Release lease closed", flush=True)
-    except Exception:
+    except Exception as error:
+        print(f"LEASE_FAILURE={failure_code(error)}", file=sys.stderr, flush=True)
         raise SystemExit("Release lease refused or lost; no deployment command was run") from None
