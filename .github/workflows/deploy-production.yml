@@ -304,6 +304,20 @@ jobs:
                               value = arg.value
                               if re.fullmatch(r'[a-z_]{3,48}', value) and any(word in value for word in ('lock', 'lease', 'busy')):
                                   print('controller_lease_error_code=' + value)
+          for filename, tree in trees.items():
+              for node in ast.walk(tree):
+                  if isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                      for item in ast.walk(node):
+                          if not isinstance(item, ast.Raise) or not isinstance(item.exc, ast.Call):
+                              continue
+                          target = item.exc.func
+                          if not isinstance(target, ast.Name) or target.id != 'RuntimeError':
+                              continue
+                          for arg in item.exc.args:
+                              if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                                  value = arg.value
+                                  if re.fullmatch(r'[a-z_]{3,64}', value):
+                                      print(f'host_runtime_error={filename}:{node.name}:{value}')
           if failures:
               raise SystemExit(1)
           PY
