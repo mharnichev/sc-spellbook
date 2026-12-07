@@ -32,6 +32,14 @@ class LeaseDiagnosticTests(unittest.TestCase):
         self.assertEqual(code, 'database_sqlstate_08006')
         self.assertNotIn(secret, code)
 
+    def test_unknown_error_reports_only_allowed_file_and_line(self):
+        code = compile("raise RuntimeError('private-token')", "/secret/path/controller.py", "exec")
+        try:
+            exec(code, {})
+        except RuntimeError as error:
+            result = LEASE.failure_code(error)
+        self.assertEqual(result, 'exception_RuntimeError_controller_1')
+
 
 if __name__ == '__main__':
     unittest.main()
