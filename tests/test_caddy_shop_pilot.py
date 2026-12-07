@@ -31,7 +31,7 @@ class CaddyPilotTests(unittest.TestCase):
         path.write_text(source)
         caddy_image = os.environ.get(
             'CADDY_TEST_IMAGE',
-            'caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0',
+            'caddy@sha256:af32e97399febea808609119bb21544d0265c58a02836576e32a2d082c262c17',
         )
         subprocess.run(['docker', 'run', '-d', '--rm', '--pull=never', '--network', 'none', '--name', cls.name,
                         '-e', 'ACME_EMAIL=admin@soulcuts.com.ua', '-v', f'{path}:/etc/caddy/Caddyfile:ro',
