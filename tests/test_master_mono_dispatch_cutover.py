@@ -4,10 +4,12 @@ import io
 import json
 import os
 from pathlib import Path
+import shutil
 import tempfile
 import sys
 import signal
 import subprocess
+import time
 import types
 import unittest
 from unittest.mock import patch
@@ -22,6 +24,94 @@ class CutoverTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls):
         SPEC.loader.exec_module(MODULE)
+
+    def test_order_intent_fingerprints_match_legacy_on_postgres(self):
+        docker = shutil.which('docker')
+        if not docker:
+            self.skipTest('Docker is unavailable')
+        image_name = os.environ.get('CUTOVER_TEST_POSTGRES_IMAGE', 'postgres:16-alpine')
+        image = subprocess.run([docker, 'image', 'inspect', image_name],
+                               capture_output=True, text=True)
+        if image.returncode:
+            if 'CUTOVER_TEST_POSTGRES_IMAGE' in os.environ:
+                self.fail('Configured PostgreSQL test image is unavailable')
+            self.skipTest('PostgreSQL test image is not cached locally')
+
+        container = f'intent-snapshot-test-{os.getpid()}-{os.urandom(3).hex()}'
+        started = subprocess.run(
+            [docker, 'run', '--pull=never', '--rm', '--detach', '--network', 'none',
+             '--name', container, '-e', 'POSTGRES_PASSWORD=ephemeral-test-only',
+             image_name], capture_output=True, text=True)
+        if started.returncode:
+            if 'CUTOVER_TEST_POSTGRES_IMAGE' in os.environ:
+                self.fail('Could not start the configured PostgreSQL test image')
+            self.skipTest('Local Docker could not start the isolated PostgreSQL test container')
+
+        def psql(sql):
+            result = subprocess.run(
+                [docker, 'exec', '-i', container, 'psql', '-X', '-q', '-A', '-t',
+                 '-v', 'ON_ERROR_STOP=1', '-U', 'postgres', '-d', 'postgres'],
+                input=sql, capture_output=True, text=True, timeout=30)
+            self.assertEqual(result.returncode, 0, result.stderr)
+            return result.stdout.strip()
+
+        try:
+            for _ in range(80):
+                ready = subprocess.run([docker, 'exec', container, 'pg_isready', '-U', 'postgres'],
+                                       capture_output=True, text=True)
+                logs = subprocess.run([docker, 'logs', container], capture_output=True, text=True)
+                if ready.returncode == 0 and 'PostgreSQL init process complete; ready for start up.' in logs.stdout:
+                    break
+                time.sleep(0.25)
+            else:
+                self.fail('Isolated PostgreSQL did not become ready')
+
+            psql("""CREATE TABLE public.order_intents (
+                scope_key varchar(64) PRIMARY KEY,
+                payload_hash varchar(64) NOT NULL,
+                order_id integer,
+                response_json json
+            );
+            INSERT INTO public.order_intents VALUES
+                ('intent-3b','hash-3b',3,'{"step":2}'),
+                ('intent-3a','hash-3a',3,'{"step":1}'),
+                ('intent-4','hash-4',4,'{"step":3}'),
+                ('intent-5','hash-5',5,'{"step":4}'),
+                ('intent-6','hash-6',6,'{"step":5}'),
+                ('intent-7','hash-7',7,'{"step":6}'),
+                ('intent-null','hash-null',NULL,'{"step":7}');""")
+            query = f"""WITH {MODULE.ORDER_INTENT_FINGERPRINT_CTES},
+            verified_lease AS MATERIALIZED (SELECT NULL::integer AS pid WHERE false),
+            candidate AS (SELECT * FROM order_intent_fingerprints),
+            legacy AS (
+              SELECT
+                (SELECT json_build_object('count',count(*),'hash',md5(coalesce(string_agg(row_hash,'' ORDER BY row_hash),'')))
+                 FROM (SELECT md5(to_jsonb(t)::text) row_hash FROM public.order_intents t) s) complete,
+                (SELECT json_build_object('count',count(*),'hash',md5(coalesce(string_agg(row_hash,'' ORDER BY row_hash),'')))
+                 FROM (SELECT md5(to_jsonb(t)::text) row_hash FROM public.order_intents t
+                       WHERE t.order_id IN (3,4,5,6)) s) protected,
+                (SELECT json_build_object('count',count(*),'hash',md5(coalesce(string_agg(row_hash,'' ORDER BY row_hash),'')))
+                 FROM (SELECT md5(to_jsonb(t)::text) row_hash FROM public.order_intents t
+                       WHERE t.order_id=8) s) shop_order_8
+            )
+            SELECT candidate.complete::text=legacy.complete::text
+               AND candidate.protected::text=legacy.protected::text
+               AND candidate.shop_order_8::text=legacy.shop_order_8::text
+            FROM candidate,legacy;"""
+
+            snapshot = MODULE.snapshot_sql()
+            self.assertEqual(snapshot.count('FROM public.order_intents i'), 1)
+            self.assertIn("'prepared_intents',(SELECT complete->>'hash' FROM order_intent_fingerprints)", snapshot)
+            self.assertIn("'order_intents',(SELECT protected FROM order_intent_fingerprints)", snapshot)
+            self.assertIn("'order_intents',(SELECT shop_order_8 FROM order_intent_fingerprints)", snapshot)
+            self.assertEqual(psql(query), 't')
+            psql("INSERT INTO public.order_intents VALUES ('intent-8','hash-8',8,'{\"step\":8}');")
+            self.assertEqual(psql(query), 't')
+            psql('TRUNCATE public.order_intents;')
+            self.assertEqual(psql(query), 't')
+        finally:
+            subprocess.run([docker, 'stop', '--time', '5', container],
+                           capture_output=True, text=True, timeout=15)
 
     def test_flag_edit_preserves_every_other_byte(self):
         original = b'# private\r\nSECRET_KEY=synthetic\r\nMASTER_MONO_INVOICE_CREATE_ENABLED=true # retained\r\nOTHER=false\r\n'
