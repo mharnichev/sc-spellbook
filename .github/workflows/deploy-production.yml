@@ -259,6 +259,15 @@ jobs:
                       print('cutover_table_estimate=' + line.replace('|', ':'))
           except Exception as error:
               print('cutover_table_estimate=failed_' + type(error).__name__)
+          try:
+              sql = "BEGIN READ ONLY; SET LOCAL statement_timeout='5s'; SELECT c.relname, EXISTS (SELECT 1 FROM pg_index i JOIN pg_attribute a ON a.attrelid=i.indrelid AND a.attnum=i.indkey[0] WHERE i.indrelid=c.oid AND i.indisvalid AND i.indisready AND a.attname='order_id') FROM pg_class c JOIN pg_namespace n ON n.oid=c.relnamespace WHERE n.nspname='public' AND c.relname IN ('order_intents', 'shop_operation_audits'); ROLLBACK;"
+              result = subprocess.run(command, input=sql.encode(), stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE, timeout=10, check=True)
+              for line in result.stdout.decode().splitlines():
+                  if re.fullmatch(r'(order_intents|shop_operation_audits)\|[tf]', line):
+                      print('cutover_order_id_index=' + line.replace('|', ':'))
+          except Exception as error:
+              print('cutover_order_id_index=failed_' + type(error).__name__)
           PYTHON
 
           if host_kernel="$(uname -sr 2>/dev/null)"; then
