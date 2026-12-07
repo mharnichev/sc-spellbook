@@ -45,7 +45,7 @@ start_cutover_lease() {
   lease_log="$(mktemp "${APP_DIR}/.release-lease-XXXXXXXX")"
   python3 -I -B "${ROOT_DIR}/scripts/hold-release-lease.py" "${ROOT_DIR}" > "${lease_log}" 2>&1 &
   lease_pid=$!
-  for ((attempt=0; attempt<30; attempt++)); do
+  for ((attempt=0; attempt<120; attempt++)); do
     IFS= read -r line < "${lease_log}" || true
     if [[ "$line" =~ ^CUTOVER_LEASE_PID=([1-9][0-9]*)[[:space:]]CUTOVER_LEASE_START_US=([1-9][0-9]{14,17})$ ]]; then
       export CUTOVER_LEASE_PID="${BASH_REMATCH[1]}" CUTOVER_LEASE_START_US="${BASH_REMATCH[2]}"

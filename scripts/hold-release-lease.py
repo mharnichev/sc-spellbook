@@ -1,6 +1,7 @@
 """Hold the database locks shared with production recovery."""
 
 import argparse
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -11,6 +12,19 @@ import time
 
 PACKAGE = Path("/usr/local/libexec/sc-recovery-5f4ba45-v2")
 APP = Path("/opt/soulcuts")
+
+
+def enter_paired_lease(stack, lease_type, argv, seconds):
+    deadline = time.monotonic() + 90
+    while True:
+        try:
+            return stack.enter_context(lease_type(argv, seconds=seconds))
+        except RuntimeError as error:
+            # Lease closes a failed entry before raising; never retry its body.
+            remaining = deadline - time.monotonic()
+            if str(error) != "reconciliation_lease_busy" or remaining <= 0:
+                raise
+            time.sleep(min(1, remaining))
 
 
 def stop(_signum, _frame):
@@ -38,8 +52,9 @@ def hold(args):
             'exec psql -XqAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"']
     for signum in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
         signal.signal(signum, stop)
-    deadline = time.monotonic() + args.seconds
-    with Lease(argv, seconds=args.seconds) as lease:
+    with ExitStack() as stack:
+        lease = enter_paired_lease(stack, Lease, argv, args.seconds)
+        deadline = time.monotonic() + args.seconds
         lease.query("ROLLBACK;")
         if lease.query("SELECT current_database();") != "barbershop_platform":
             raise RuntimeError("wrong_release_database")
