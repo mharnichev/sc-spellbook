@@ -29,9 +29,13 @@ class CaddyPilotTests(unittest.TestCase):
             source += f'\nhttp://:{port} {{{missing}\n header X-Fixture-Upstream "{label}"\n respond "{label}|{{http.request.uri}}|{{http.request.header.Authorization}}|{{http.request.header.X-Forwarded-For}}"\n}}\n'
         path = Path(cls.temp.name) / 'Caddyfile'
         path.write_text(source)
+        caddy_image = os.environ.get(
+            'CADDY_TEST_IMAGE',
+            'caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0',
+        )
         subprocess.run(['docker', 'run', '-d', '--rm', '--pull=never', '--network', 'none', '--name', cls.name,
                         '-e', 'ACME_EMAIL=admin@soulcuts.com.ua', '-v', f'{path}:/etc/caddy/Caddyfile:ro',
-                        os.environ.get('CADDY_TEST_IMAGE', 'caddy:2.8-alpine'), 'caddy', 'run', '--config', '/etc/caddy/Caddyfile', '--adapter', 'caddyfile'],
+                        caddy_image, 'caddy', 'run', '--config', '/etc/caddy/Caddyfile', '--adapter', 'caddyfile'],
                        check=True, capture_output=True)
         cls.addClassCleanup(cls.cleanup)
         for _ in range(30):
