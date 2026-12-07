@@ -231,23 +231,25 @@ jobs:
           try:
               command = ['docker', 'exec', '-i', 'soulcuts-postgres-1', 'sh', '-ec',
                          'exec psql -X -q -A -t -v ON_ERROR_STOP=1 -v VERBOSITY=sqlstate -U "$POSTGRES_USER" -d "$POSTGRES_DB"']
-              started = time.monotonic()
-              result = subprocess.run(command, input=module.snapshot_sql().encode(), stdout=subprocess.PIPE,
-                                      stderr=subprocess.PIPE, timeout=15)
-              print('cutover_baseline_duration_seconds=' + str(round(time.monotonic() - started, 1)))
-              if result.returncode:
-                  match = re.search(rb'ERROR:\s+([0-9A-Z]{5})(?:\s|$)', result.stderr)
-                  print('cutover_baseline_sqlstate=' + (match.group(1).decode() if match else 'unavailable'))
-                  raise RuntimeError('baseline_query_failed')
-              baseline = json.loads(result.stdout)
-              print('cutover_historical_open_requests_match=' + str(
-                  [(row['id'], row['order_id']) for row in baseline['unresolved']] == [(1, 3), (2, 4)]).lower())
-              print('cutover_historical_closures_match=' + str(
-                  baseline['closures'] == 2 and baseline['closure_orders'] == [5, 6]
-                  and baseline['conflicts'] == 0).lower())
-              print('cutover_schema_head_matches=' + str(baseline['head'] in (module.SOURCE, module.HEAD)).lower())
+              query = module.snapshot_sql().split(';', 2)[2].rsplit(';', 2)[0]
+              sql = "BEGIN READ ONLY; SET LOCAL statement_timeout='8s'; EXPLAIN (FORMAT JSON) " + query + "; ROLLBACK;"
+              result = subprocess.run(command, input=sql.encode(), stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE, timeout=15, check=True)
+              plan = json.loads(result.stdout)[0]['Plan']
+              nodes = []
+              def visit(node):
+                  name = node.get('Relation Name')
+                  if isinstance(name, str) and re.fullmatch(r'[a-z_]{1,63}', name):
+                      nodes.append((float(node['Total Cost']), name, node['Node Type']))
+                  for child in node.get('Plans', []):
+                      visit(child)
+              visit(plan)
+              print('cutover_explain_root_estimated_cost=' + str(round(plan['Total Cost'], 2)))
+              for cost, name, kind in sorted(nodes, reverse=True)[:8]:
+                  if re.fullmatch(r'[A-Za-z ]{1,40}', kind):
+                      print(f'cutover_explain_relation={name}:{kind.replace(" ", "_")}:{round(cost, 2)}')
           except Exception as error:
-              print('cutover_baseline_check=failed_' + type(error).__name__)
+              print('cutover_explain=failed_' + type(error).__name__)
           PYTHON
 
           if host_kernel="$(uname -sr 2>/dev/null)"; then
