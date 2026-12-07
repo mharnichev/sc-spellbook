@@ -292,6 +292,11 @@ jobs:
 
               print('controller_lease_blocking_lock_detected=' + str(detects_lock('pg_advisory_lock')).lower())
               print('controller_lease_try_lock_detected=' + str(detects_lock('pg_try_advisory_lock')).lower())
+              lock_sql = [node.value for node in ast.walk(lease)
+                          if isinstance(node, ast.Constant) and isinstance(node.value, str)
+                          and 'pg_try_advisory_lock' in node.value.lower()]
+              for key, pattern in (('poller', r'1396919372\s*,\s*13'), ('order', r'150\s*,\s*7')):
+                  print('controller_lease_try_' + key + '=' + str(any(re.search(pattern, sql) for sql in lock_sql)).lower())
           if failures:
               raise SystemExit(1)
           PY
