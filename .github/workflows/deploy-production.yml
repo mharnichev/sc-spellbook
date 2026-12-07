@@ -137,6 +137,10 @@ jobs:
             mark_partial
           fi
           current_release="$(readlink -f "$app/current" 2>/dev/null || true)"
+          current_symlink_valid=false
+          if [[ -L "$app/current" && -d "$app/current" ]]; then current_symlink_valid=true; fi
+          printf 'current_symlink_valid=%s\n' "$current_symlink_valid"
+          if [[ "$current_symlink_valid" != true ]]; then mark_partial critical; fi
           if [[ -n "$current_release" && -d "$current_release" ]]; then
             printf 'current_release_id=%s\n' "${current_release##*/}"
             pin_file="$current_release/versions/production.env"
@@ -158,6 +162,19 @@ jobs:
             printf 'current_release=unavailable\n'
             mark_partial critical
           fi
+          if [[ -d "$app/releases/ec4e670" ]]; then
+            printf 'historical_release_exact_ec4e670_exists=true\n'
+          else
+            printf 'historical_release_exact_ec4e670_exists=false\n'
+          fi
+          shopt -s nullglob
+          historical_releases=( "$app"/releases/*-ec4e670 )
+          historical_release_commit_exists=false
+          for release in "${historical_releases[@]}"; do
+            if [[ -d "$release" ]]; then historical_release_commit_exists=true; break; fi
+          done
+          shopt -u nullglob
+          printf 'historical_release_commit_ec4e670_exists=%s\n' "$historical_release_commit_exists"
           if [[ -e "$app/release.lock" || -L "$app/release.lock" ]]; then
             printf 'release_lock_present=true\n'
           else
@@ -223,6 +240,62 @@ jobs:
             done
           else
             printf 'recovery_package=unavailable\n'
+            mark_partial
+          fi
+          if uid_is_root="$(python3 -B -c 'import os; print(str(os.geteuid() == 0).lower())' 2>/dev/null)"; then
+            printf 'uid_is_root=%s\n' "$uid_is_root"
+          else
+            printf 'uid_is_root=unavailable\n'
+            mark_partial
+          fi
+          if ! python3 -B - "$package" <<'PY'
+          import ast
+          import re
+          import sys
+          from pathlib import Path
+
+          package = Path(sys.argv[1])
+          trees = {}
+          failures = 0
+          for name in ('controller.py', 'paired_offline.py', 'root_guard.py'):
+              try:
+                  source = (package / name).read_text(encoding='utf-8')
+                  trees[name] = ast.parse(source, filename=name)
+                  print(f'host_package_{name[:-3]}=syntax_ok')
+              except Exception as error:
+                  print(f'host_package_{name[:-3]}=error_{type(error).__name__}')
+                  failures += 1
+
+          controller = trees.get('controller.py')
+          lease = next((node for node in controller.body
+                        if isinstance(node, ast.ClassDef) and node.name == 'Lease'), None) if controller else None
+          if lease is None:
+              print('controller_lease_blocking_lock_detected=unavailable')
+              print('controller_lease_try_lock_detected=unavailable')
+              failures += 1
+          else:
+              def call_name(node):
+                  if isinstance(node, ast.Name):
+                      return node.id
+                  if isinstance(node, ast.Attribute):
+                      return node.attr
+                  return ''
+
+              def detects_lock(name):
+                  pattern = re.compile(r'\b' + re.escape(name) + r'\s*\(', re.IGNORECASE)
+                  for node in ast.walk(lease):
+                      if isinstance(node, ast.Call) and call_name(node.func) == name:
+                          return True
+                      if isinstance(node, ast.Constant) and isinstance(node.value, str) and pattern.search(node.value):
+                          return True
+                  return False
+
+              print('controller_lease_blocking_lock_detected=' + str(detects_lock('pg_advisory_lock')).lower())
+              print('controller_lease_try_lock_detected=' + str(detects_lock('pg_try_advisory_lock')).lower())
+          if failures:
+              raise SystemExit(1)
+          PY
+          then
             mark_partial
           fi
 
