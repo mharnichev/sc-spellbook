@@ -297,6 +297,13 @@ jobs:
                           and 'pg_try_advisory_lock' in node.value.lower()]
               for key, pattern in (('poller', r'1396919372\s*,\s*13'), ('order', r'150\s*,\s*7')):
                   print('controller_lease_try_' + key + '=' + str(any(re.search(pattern, sql) for sql in lock_sql)).lower())
+              for node in ast.walk(lease):
+                  if isinstance(node, ast.Raise) and isinstance(node.exc, ast.Call):
+                      for arg in node.exc.args:
+                          if isinstance(arg, ast.Constant) and isinstance(arg.value, str):
+                              value = arg.value
+                              if re.fullmatch(r'[a-z_]{3,48}', value) and any(word in value for word in ('lock', 'lease', 'busy')):
+                                  print('controller_lease_error_code=' + value)
           if failures:
               raise SystemExit(1)
           PY
