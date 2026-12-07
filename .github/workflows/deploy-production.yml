@@ -205,6 +205,43 @@ jobs:
             fi
           done
 
+          python3 -B - <<'PYTHON'
+          import hashlib
+          import importlib.util
+          import json
+          from pathlib import Path
+          import subprocess
+
+          release = Path('/opt/soulcuts/releases/20261207T112130Z-52746e7')
+          script = release / 'scripts/master-mono-dispatch-cutover.py'
+          if hashlib.sha256(script.read_bytes()).hexdigest() != '13855870bdf6c2b9457d39f2134194d017149ba6cdbaa7da4b17171b8b98cfc0':
+              raise SystemExit('cutover_source_hash_mismatch')
+          spec = importlib.util.spec_from_file_location('diagnostic_cutover', script)
+          try:
+              module = importlib.util.module_from_spec(spec)
+              spec.loader.exec_module(module)
+              job = module.Cutover(release, Path('/opt/soulcuts'))
+              data = module.private_bytes(job.env)
+              module.paused_env(data)
+              print('cutover_configuration_guard=passed')
+          except Exception as error:
+              print('cutover_configuration_guard=failed_' + type(error).__name__)
+          try:
+              command = ['docker', 'exec', '-i', 'soulcuts-postgres-1', 'sh', '-ec',
+                         'exec psql -X -q -A -t -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"']
+              result = subprocess.run(command, input=module.snapshot_sql().encode(), stdout=subprocess.PIPE,
+                                      stderr=subprocess.PIPE, timeout=15, check=True)
+              baseline = json.loads(result.stdout)
+              print('cutover_historical_open_requests_match=' + str(
+                  [(row['id'], row['order_id']) for row in baseline['unresolved']] == [(1, 3), (2, 4)]).lower())
+              print('cutover_historical_closures_match=' + str(
+                  baseline['closures'] == 2 and baseline['closure_orders'] == [5, 6]
+                  and baseline['conflicts'] == 0).lower())
+              print('cutover_schema_head_matches=' + str(baseline['head'] in (module.SOURCE, module.HEAD)).lower())
+          except Exception as error:
+              print('cutover_baseline_check=failed_' + type(error).__name__)
+          PYTHON
+
           if host_kernel="$(uname -sr 2>/dev/null)"; then
             printf 'host_kernel=%s\n' "$host_kernel"
           else
