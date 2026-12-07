@@ -186,6 +186,25 @@ jobs:
             printf 'recovery_marker_present=false\n'
           fi
 
+          failed_cutover="$app/backups/dispatch-cutover-20261207T112130Z-52746e7"
+          if [[ -d "$failed_cutover" && ! -L "$failed_cutover" ]]; then
+            printf 'failed_cutover_directory=present\n'
+            if [[ -f "$failed_cutover/journal.json" && ! -L "$failed_cutover/journal.json" ]]; then
+              printf 'failed_cutover_journal=present\n'
+            else
+              printf 'failed_cutover_journal=absent\n'
+            fi
+          else
+            printf 'failed_cutover_directory=absent\n'
+          fi
+          for marker in master-qr-activation-required english-backfill-required shop-online-activation-required; do
+            if [[ -e "$app/$marker" || -L "$app/$marker" ]]; then
+              printf 'other_recovery_marker_%s=present\n' "$marker"
+            else
+              printf 'other_recovery_marker_%s=absent\n' "$marker"
+            fi
+          done
+
           if host_kernel="$(uname -sr 2>/dev/null)"; then
             printf 'host_kernel=%s\n' "$host_kernel"
           else
