@@ -88,6 +88,19 @@ class DeployedImagesTests(unittest.TestCase):
             with self.subTest(ref=ref), self.assertRaises(images.VerificationError):
                 images.pins(self.path)
 
+    def test_print_pin_reads_the_validated_candidate_manifest(self):
+        self.refs['CADDY_IMAGE'] = 'caddy@sha256:' + 'd' * 64
+        self.save()
+        result = subprocess.run(['python3', str(ROOT / 'scripts/verify-deployed-images.py'),
+                                 '--print-pin', 'CADDY_IMAGE', str(self.root)],
+                                capture_output=True, text=True, check=True)
+        self.assertEqual(result.stdout.strip(), self.refs['CADDY_IMAGE'])
+
+    def test_caddy_validation_uses_candidate_pin_instead_of_a_stale_digest(self):
+        workflow = (ROOT / '.github/workflows/validate.yml').read_text()
+        self.assertIn('scripts/verify-deployed-images.py --print-pin CADDY_IMAGE', workflow)
+        self.assertNotIn('af32e97399febea808609119bb21544d0265c58a02836576e32a2d082c262c17', workflow)
+
     def test_docker_errors_and_timeouts_are_sanitized_and_bounded(self):
         with patch.object(images.subprocess, 'run', return_value=subprocess.CompletedProcess([], 1, '', 'PRIVATE_SENTINEL')) as run:
             with self.assertRaisesRegex(images.VerificationError, '^Docker query failed$'):
