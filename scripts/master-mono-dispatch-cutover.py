@@ -147,6 +147,22 @@ def verify_shutdown(info, logs, events, api=False):
             'API graceful shutdown log evidence missing')
 
 
+ORDER_INTENT_FINGERPRINT_CTES = """order_intent_hashes AS MATERIALIZED (
+ SELECT i.order_id,md5(to_jsonb(i)::text) row_hash FROM public.order_intents i
+), order_intent_fingerprints AS MATERIALIZED (
+ SELECT
+   json_build_object('count',count(*),
+     'hash',md5(coalesce(string_agg(row_hash,'' ORDER BY row_hash),''))) complete,
+   json_build_object('count',count(*) FILTER (WHERE order_id IN (3,4,5,6)),
+     'hash',md5(coalesce(string_agg(row_hash,'' ORDER BY row_hash)
+       FILTER (WHERE order_id IN (3,4,5,6)),''))) protected,
+   json_build_object('count',count(*) FILTER (WHERE order_id=8),
+     'hash',md5(coalesce(string_agg(row_hash,'' ORDER BY row_hash)
+       FILTER (WHERE order_id=8),''))) shop_order_8
+ FROM order_intent_hashes
+)"""
+
+
 def snapshot_sql(lease=None):
     verified_lease = "SELECT NULL::integer AS pid WHERE false"
     if lease is not None:
@@ -172,6 +188,13 @@ WHERE a.pid={pid} AND a.pid<>pg_backend_pid()
     # Hash complete rows; never export provider URLs, identifiers, evidence or PII.
     fields = []
     def fingerprint(table, condition, row='to_jsonb(t)'):
+        if table == 'order_intents':
+            scope = {
+                't.order_id IN (3,4,5,6)': 'protected',
+                't.order_id = 8': 'shop_order_8',
+            }.get(condition)
+            require(scope is not None, 'Unexpected order intent fingerprint scope')
+            return f"'order_intents',(SELECT {scope} FROM order_intent_fingerprints)"
         return (
             f"'{table}',(SELECT json_build_object('count',count(*),"
             " 'hash',md5(coalesce(string_agg(row_hash,'' ORDER BY row_hash),'')))"
@@ -197,9 +220,7 @@ WHERE a.pid={pid} AND a.pid<>pg_backend_pid()
         'jsonb_build_array(t.id,t.stock_quantity,t.reserved_quantity)',
     ))
     fields.append("'shop_order_8',json_build_object(" + ','.join(order8) + ')')
-    return """BEGIN READ ONLY; SET LOCAL statement_timeout='8s';
-WITH verified_lease AS MATERIALIZED (""" + verified_lease + """)
-SELECT json_build_object(
+    return "BEGIN READ ONLY; SET LOCAL statement_timeout='8s';\nWITH " + ORDER_INTENT_FINGERPRINT_CTES + ", verified_lease AS MATERIALIZED (" + verified_lease + ")\n" + """SELECT json_build_object(
  'head',(SELECT version_num FROM alembic_version), 'watermark',clock_timestamp(),
  'lease_verified',EXISTS(SELECT FROM verified_lease),
  'sessions',(SELECT count(*) FROM pg_stat_activity a WHERE datname=current_database()
@@ -208,7 +229,7 @@ SELECT json_build_object(
  'requests',(SELECT md5(coalesce(string_agg(row_hash,'' ORDER BY row_hash),'')) FROM (SELECT md5(to_jsonb(q)::text) row_hash FROM master_mono_create_requests q) s),
  'compatibility',(SELECT json_object_agg(name,hash) FROM (
    SELECT 'bound' name,md5(coalesce(string_agg(row_hash,'' ORDER BY row_hash),'')) hash FROM (SELECT md5(to_jsonb(b)::text) row_hash FROM master_mono_bindings b) s
-   UNION ALL SELECT 'prepared_intents',md5(coalesce(string_agg(row_hash,'' ORDER BY row_hash),'')) FROM (SELECT md5(to_jsonb(i)::text) row_hash FROM order_intents i) s) compatibility),
+   UNION ALL SELECT 'prepared_intents',(SELECT complete->>'hash' FROM order_intent_fingerprints)) compatibility),
  'unresolved',(SELECT coalesce(json_agg(t ORDER BY id),'[]') FROM (
    SELECT q.id,q.order_id,md5(to_jsonb(q)::text) hash FROM master_mono_create_requests q
    WHERE NOT EXISTS(SELECT 1 FROM master_mono_bindings b WHERE b.create_request_id=q.id AND b.order_id=q.order_id)
