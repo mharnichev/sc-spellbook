@@ -29,17 +29,22 @@ class CutoverTests(unittest.TestCase):
         docker = shutil.which('docker')
         if not docker:
             self.skipTest('Docker is unavailable')
-        image = subprocess.run([docker, 'image', 'inspect', 'postgres:16-alpine'],
+        image_name = os.environ.get('CUTOVER_TEST_POSTGRES_IMAGE', 'postgres:16-alpine')
+        image = subprocess.run([docker, 'image', 'inspect', image_name],
                                capture_output=True, text=True)
         if image.returncode:
-            self.skipTest('postgres:16-alpine is not cached locally')
+            if 'CUTOVER_TEST_POSTGRES_IMAGE' in os.environ:
+                self.fail('Configured PostgreSQL test image is unavailable')
+            self.skipTest('PostgreSQL test image is not cached locally')
 
         container = f'intent-snapshot-test-{os.getpid()}-{os.urandom(3).hex()}'
         started = subprocess.run(
             [docker, 'run', '--pull=never', '--rm', '--detach', '--network', 'none',
              '--name', container, '-e', 'POSTGRES_PASSWORD=ephemeral-test-only',
-             'postgres:16-alpine'], capture_output=True, text=True)
+             image_name], capture_output=True, text=True)
         if started.returncode:
+            if 'CUTOVER_TEST_POSTGRES_IMAGE' in os.environ:
+                self.fail('Could not start the configured PostgreSQL test image')
             self.skipTest('Local Docker could not start the isolated PostgreSQL test container')
 
         def psql(sql):
@@ -54,7 +59,8 @@ class CutoverTests(unittest.TestCase):
             for _ in range(80):
                 ready = subprocess.run([docker, 'exec', container, 'pg_isready', '-U', 'postgres'],
                                        capture_output=True, text=True)
-                if ready.returncode == 0:
+                logs = subprocess.run([docker, 'logs', container], capture_output=True, text=True)
+                if ready.returncode == 0 and 'PostgreSQL init process complete; ready for start up.' in logs.stdout:
                     break
                 time.sleep(0.25)
             else:
