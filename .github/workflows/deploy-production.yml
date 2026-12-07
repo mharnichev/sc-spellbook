@@ -5,6 +5,15 @@ on:
     branches:
       - main
   workflow_dispatch:
+    inputs:
+      operation:
+        description: Production action
+        type: choice
+        required: true
+        default: deploy
+        options:
+          - deploy
+          - diagnose
 
 concurrency:
   group: production
@@ -12,6 +21,7 @@ concurrency:
 
 jobs:
   deploy:
+    if: github.event_name == 'push' || inputs.operation == 'deploy'
     runs-on: ubuntu-latest
     environment: production
     env:
@@ -78,3 +88,156 @@ jobs:
 
       - name: Verify public SEO
         run: python3 -B scripts/check-public-seo.py
+
+  diagnose:
+    if: github.event_name == 'workflow_dispatch' && inputs.operation == 'diagnose'
+    runs-on: ubuntu-latest
+    environment: production
+    permissions: {}
+    steps:
+      - name: Read-only production diagnostics
+        env:
+          HOST: ${{ secrets.PRODUCTION_HOST }}
+          PORT: ${{ secrets.PRODUCTION_PORT }}
+          USER: ${{ secrets.PRODUCTION_USER }}
+          SSH_KEY: ${{ secrets.PRODUCTION_SSH_KEY }}
+          KNOWN_HOSTS: ${{ secrets.PRODUCTION_KNOWN_HOSTS }}
+        run: |
+          set -Eeuo pipefail
+          umask 077
+          key_file="$(mktemp)"
+          known_hosts_file="$(mktemp)"
+          trap 'rm -f "$key_file" "$known_hosts_file"' EXIT
+          printf '%s\n' "$SSH_KEY" > "$key_file"
+          printf '%s\n' "$KNOWN_HOSTS" > "$known_hosts_file"
+          unset SSH_KEY KNOWN_HOSTS
+          ssh -F /dev/null \
+            -p "${PORT:-22}" \
+            -i "$key_file" \
+            -o BatchMode=yes \
+            -o IdentitiesOnly=yes \
+            -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$known_hosts_file" \
+            -o ConnectTimeout=10 \
+            -o ServerAliveInterval=10 \
+            -o ServerAliveCountMax=2 \
+            "$USER@$HOST" 'bash -s' <<'REMOTE'
+          set -uo pipefail
+          app=/opt/soulcuts
+          diagnostic_status=complete
+          critical_failure=false
+          mark_partial() {
+            diagnostic_status=partial
+            if [[ "${1:-}" == critical ]]; then critical_failure=true; fi
+          }
+          if observed_at="$(date -u +%Y-%m-%dT%H:%M:%SZ 2>/dev/null)"; then
+            printf 'observed_at_utc=%s\n' "$observed_at"
+          else
+            printf 'observed_at_utc=unavailable\n'
+            mark_partial
+          fi
+          current_release="$(readlink -f "$app/current" 2>/dev/null || true)"
+          if [[ -n "$current_release" && -d "$current_release" ]]; then
+            printf 'current_release_id=%s\n' "${current_release##*/}"
+            pin_file="$current_release/versions/production.env"
+            if [[ -r "$pin_file" ]]; then
+              for name in BACKEND_IMAGE POSTGRES_IMAGE CADDY_IMAGE; do
+                digest="$(awk -F= -v key="$name" '$1 == key { sub(/^.*@/, "", $2); print $2; exit }' "$pin_file")"
+                if [[ "$digest" =~ ^sha256:[0-9a-f]{64}$ ]]; then
+                  printf 'current_%s=%s\n' "${name,,}" "$digest"
+                else
+                  printf 'current_%s=unavailable\n' "${name,,}"
+                  mark_partial critical
+                fi
+              done
+            else
+              printf 'release_pins=unavailable\n'
+              mark_partial critical
+            fi
+          else
+            printf 'current_release=unavailable\n'
+            mark_partial critical
+          fi
+
+          if host_kernel="$(uname -sr 2>/dev/null)"; then
+            printf 'host_kernel=%s\n' "$host_kernel"
+          else
+            printf 'host_kernel=unavailable\n'
+            mark_partial
+          fi
+          if python_version="$(python3 --version 2>/dev/null)"; then
+            printf 'python3=%s\n' "$python_version"
+          else
+            printf 'python3=unavailable\n'
+            mark_partial
+          fi
+          if docker_version="$(docker version --format '{{.Server.Version}}' 2>/dev/null)"; then
+            printf 'docker_server_version=%s\n' "$docker_version"
+          else
+            printf 'docker_server_version=unavailable\n'
+            mark_partial
+          fi
+          if compose_version="$(docker compose version --short 2>/dev/null)"; then
+            printf 'docker_compose_version=%s\n' "$compose_version"
+          else
+            printf 'docker_compose_version=unavailable\n'
+            mark_partial
+          fi
+          if ! docker ps -a --filter label=com.docker.compose.project=soulcuts \
+              --format '{{.Label "com.docker.compose.service"}}|{{.Names}}|{{.Status}}' 2>/dev/null; then
+            printf 'service_inventory=unavailable\n'
+            mark_partial
+          fi
+          if ! docker inspect --format '{{.State.Status}}|{{.RestartCount}}|{{.Image}}' \
+              soulcuts-postgres-1 2>/dev/null; then
+            printf 'postgres_container=unavailable\n'
+            mark_partial
+          fi
+
+          package=/usr/local/libexec/sc-recovery-5f4ba45-v2
+          if [[ -d "$package" ]]; then
+            printf 'recovery_package=present\n'
+            for name in controller.py paired_offline.py root_guard.py; do
+              if [[ -r "$package/$name" ]]; then
+                digest="$(sha256sum "$package/$name" 2>/dev/null | cut -d ' ' -f1)"
+                if [[ "$digest" =~ ^[0-9a-f]{64}$ ]]; then
+                  printf 'recovery_package_%s_sha256=%s\n' "${name%.py}" "$digest"
+                else
+                  printf 'recovery_package_%s=unavailable\n' "${name%.py}"
+                  mark_partial
+                fi
+              else
+                printf 'recovery_package_%s=unavailable\n' "${name%.py}"
+                mark_partial
+              fi
+            done
+          else
+            printf 'recovery_package=unavailable\n'
+            mark_partial
+          fi
+
+          if docker exec -i soulcuts-postgres-1 sh -ec '
+            export PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=5000 -c lock_timeout=1000"
+            exec psql -XqAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"
+          ' 2>/dev/null <<'SQL'
+          BEGIN READ ONLY;
+          SELECT 'database=' || current_database() || '|postgres=' || current_setting('server_version');
+          SELECT 'advisory_lock_count=' || count(*)::text FROM pg_locks WHERE locktype = 'advisory';
+          SELECT 'advisory_lock_rows_truncated=' || (count(*) > 32)::text FROM pg_locks WHERE locktype = 'advisory';
+          SELECT 'advisory_lock=' || pid::text || '|' || mode || '|' || granted::text || '|' ||
+                 classid::text || '|' || objid::text || '|' || objsubid::text
+          FROM pg_locks
+          WHERE locktype = 'advisory'
+          ORDER BY pid, classid, objid, objsubid
+          LIMIT 32;
+          COMMIT;
+          SQL
+          then
+            :
+          else
+            printf 'database_lease_state=unavailable\n'
+            mark_partial critical
+          fi
+          printf 'diagnostic_status=%s\n' "$diagnostic_status"
+          if [[ "$critical_failure" == true ]]; then exit 1; fi
+          REMOTE
