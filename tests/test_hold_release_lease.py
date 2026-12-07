@@ -14,6 +14,8 @@ class LeaseDiagnosticTests(unittest.TestCase):
     def test_known_internal_failure_code_is_reported(self):
         self.assertEqual(LEASE.failure_code(RuntimeError('top_cache_lease_busy')),
                          'top_cache_lease_busy')
+        self.assertEqual(LEASE.failure_code(Exception('proof_lease_timeout')),
+                         'proof_lease_timeout')
 
     def test_arbitrary_exception_message_is_not_reported(self):
         secret = 'postgres://operator:private-token@db.internal/barbershop_platform'
