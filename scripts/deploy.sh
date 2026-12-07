@@ -180,9 +180,9 @@ except Exception:
 source_matches="$(compose exec -T postgres sh -ec '
   export PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=5000 -c lock_timeout=1000"
   exec psql -XqAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"
-' _ "SELECT count(*) = 1 AND count(*) FILTER (WHERE version_num = '${source_schema}') = 1 FROM public.alembic_version")"
+' _ "SELECT count(*) = 1 AND count(*) FILTER (WHERE version_num IN ('${source_schema}', '${target_schema}')) = 1 FROM public.alembic_version")"
 [[ "${source_matches}" == t ]] || {
-  echo "Expected live schema ${source_schema}; no writers stopped." >&2
+  echo "Expected one live schema head: ${source_schema} or ${target_schema}; no writers stopped." >&2
   exit 1
 }
 start_cutover_lease
