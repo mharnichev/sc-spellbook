@@ -20,12 +20,13 @@ SAFE_FAILURE_CODES = frozenset({
     "wrong_release_database",
     "top_cache_lease_busy",
     "top_cache_lease_lost",
+    "proof_lease_timeout",
 })
 
 
 def failure_code(error):
     reason = error.args[0] if error.args else None
-    if isinstance(error, RuntimeError) and isinstance(reason, str) and reason in SAFE_FAILURE_CODES:
+    if isinstance(reason, str) and reason in SAFE_FAILURE_CODES:
         return reason
     sqlstate = getattr(error, "sqlstate", None)
     if isinstance(sqlstate, str) and re.fullmatch(r"[0-9A-Z]{5}", sqlstate):
