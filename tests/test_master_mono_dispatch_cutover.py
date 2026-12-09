@@ -113,14 +113,14 @@ class CutoverTests(unittest.TestCase):
             subprocess.run([docker, 'stop', '--time', '5', container],
                            capture_output=True, text=True, timeout=15)
 
-    def test_schema_pair_targets_revocable_account_sessions(self):
+    def test_schema_pair_targets_admin_mfa_security(self):
         result = subprocess.run(
             [sys.executable, str(SCRIPT), 'schema-pair'], capture_output=True, text=True,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             result.stdout.strip(),
-            '0172_master_email_verification 0173_account_sessions',
+            '0175_browser_access_refresh 0176_admin_mfa_security',
         )
 
     def test_flag_edit_preserves_every_other_byte(self):
