@@ -29,6 +29,8 @@ jobs:
 
       - name: Validate backup and deployment safeguards
         run: |
+          export CUTOVER_TEST_POSTGRES_IMAGE="$(sed -n 's/^POSTGRES_IMAGE=//p' versions/production.env)"
+          docker pull "$CUTOVER_TEST_POSTGRES_IMAGE"
           for script in scripts/deploy.sh scripts/restore-db.sh scripts/backup-db.sh scripts/backup-files.sh scripts/release-lock.sh scripts/verify-background-owner.sh scripts/accept-shop-pilot.sh scripts/rollback.sh scripts/run-english-backfill.sh scripts/run-shop-online-activation.sh scripts/run-shop-online-compose-recovery.sh scripts/run-shop-content-backfill.sh; do
             bash -n "$script"
           done
@@ -64,16 +66,8 @@ jobs:
 
       - name: Validate Caddyfile
         run: |
-          digest=sha256:af32e97399febea808609119bb21544d0265c58a02836576e32a2d082c262c17
-          image=""
-          for registry in public.ecr.aws/docker/library docker.io/library; do
-            candidate="$registry/caddy:2.8-alpine@$digest"
-            if docker pull "$candidate"; then
-              image="$candidate"
-              break
-            fi
-          done
-          test -n "$image"
+          image="$(python3 scripts/verify-deployed-images.py --print-pin CADDY_IMAGE)"
+          docker pull "$image"
           docker run --rm --pull=never \
             -e ACME_EMAIL=admin@soulcuts.com.ua \
             -v "$PWD/caddy/Caddyfile:/etc/caddy/Caddyfile:ro" \

@@ -304,13 +304,26 @@ if mode=='accepted' and os.environ.get('CUTOVER_RESUMED')!='1' and not Path(os.e
 
     def test_missing_lease_never_stops_writers(self):
         self.prepare_deploy()
-        (self.release_root / 'scripts/hold-release-lease.py').write_text('raise SystemExit(1)\n')
+        (self.release_root / 'scripts/hold-release-lease.py').write_text(
+            'import sys\nprint("LEASE_FAILURE=top_cache_lease_busy", file=sys.stderr)\nraise SystemExit(1)\n')
         result = self.run_script('deploy.sh')
         self.assertNotEqual(result.returncode, 0)
+        self.assertIn('Paired database lease failure code: top_cache_lease_busy', result.stderr)
         self.assertIn('Could not acquire the paired database lease', result.stderr)
         self.assertFalse(any('stop' in call for call in self.operations()))
         self.assertFalse((self.path / 'backend-recovery-required').exists())
         self.assertFalse((self.path / 'release.lock').exists())
+
+    def test_lease_failure_log_does_not_echo_untrusted_text(self):
+        self.prepare_deploy()
+        secret = 'postgres://operator:private-token@db.internal/barbershop_platform'
+        (self.release_root / 'scripts/hold-release-lease.py').write_text(
+            f'import sys\nprint({secret!r}, file=sys.stderr)\nraise SystemExit(1)\n')
+        result = self.run_script('deploy.sh')
+        self.assertNotEqual(result.returncode, 0)
+        self.assertNotIn(secret, result.stderr)
+        self.assertIn('Could not acquire the paired database lease', result.stderr)
+        self.assertFalse(any('stop' in call for call in self.operations()))
 
     def same_backend(self):
         (self.previous / 'versions/production.env').write_text((self.release_root / 'versions/production.env').read_text())
