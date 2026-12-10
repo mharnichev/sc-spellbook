@@ -18,6 +18,9 @@ PRIVATE_PREFIXES = (
 SITEMAP_NAMESPACE = '{http://www.sitemaps.org/schemas/sitemap/0.9}'
 REQUIRED_SITEMAPS = {'/sitemap/barbershop.xml', '/blog/sitemap.xml', '/shop/sitemap-pages.xml'}
 SHOP_SITEMAP_SHARD = re.compile(r'/shop/sitemap-(categories|products)-[1-9][0-9]*\.xml')
+PUBLIC_SITEMAP_LEAF = re.compile(
+    r'/(?:sitemap/[a-z0-9]+(?:-[a-z0-9]+)*|blog/sitemap(?:-[a-z0-9]+)*|shop/sitemap(?:-[a-z0-9]+)+)\.xml'
+)
 
 
 def sitemap_locations(body, origin, *, index=False, allow_empty=False):
@@ -58,7 +61,7 @@ def validate_sitemap(body, origin, *, blog=False, scope=None, allow_empty=False)
 def validate_sitemap_index(body, origin):
     locations = sitemap_locations(body, origin, index=True)
     paths = {urlsplit(location).path for location in locations}
-    if not REQUIRED_SITEMAPS <= paths or any(not SHOP_SITEMAP_SHARD.fullmatch(path) for path in paths - REQUIRED_SITEMAPS):
+    if not REQUIRED_SITEMAPS <= paths or any(not PUBLIC_SITEMAP_LEAF.fullmatch(path) for path in paths):
         raise ValueError('Sitemap index contains a missing or unexpected leaf')
     return locations
 

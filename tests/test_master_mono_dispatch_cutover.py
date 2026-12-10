@@ -120,7 +120,7 @@ class CutoverTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             result.stdout.strip(),
-            '0176_admin_mfa_security 0180_site_redirect_registry',
+            '0176_admin_mfa_security 0182_master_public_lastmod',
         )
 
     def test_flag_edit_preserves_every_other_byte(self):

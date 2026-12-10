@@ -51,6 +51,8 @@ class PublicSeoTests(unittest.TestCase):
             '/shop/sitemap-pages.xml': '/shop/',
             '/shop/sitemap-categories-1.xml': '/shop/care/',
             '/shop/sitemap-products-1.xml': '/shop/products/product',
+            '/blog/sitemap-guides.xml': '/blog/posts/guide',
+            '/sitemap/locations.xml': '/barbershop-odesa',
         }
         for freshness in ['fresh', 'stale']:
             def fake_request(url):

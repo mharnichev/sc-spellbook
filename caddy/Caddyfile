@@ -54,7 +54,7 @@ soulcuts.com.ua {
 	respond /support-widget 404
 	@shop_pages {
 		path /shop /shop/*
-		not path_regexp ^/shop/sitemap(?:-pages|-(?:categories|products)-[1-9][0-9]*)?\.xml$
+		not path_regexp ^/shop/sitemap(?:-[a-z0-9]+)*\.xml$
 	}
 	header @shop_pages Cache-Control "no-store, private"
 	@shop_payment_pages path /shop/checkout /shop/checkout/* /shop/payment/* /shop/cabinet/orders/*
