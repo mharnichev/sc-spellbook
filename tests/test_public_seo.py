@@ -53,6 +53,7 @@ class PublicSeoTests(unittest.TestCase):
             '/shop/sitemap-products-1.xml': '/shop/products/product',
             '/blog/sitemap-guides.xml': '/blog/posts/guide',
             '/sitemap/locations.xml': '/barbershop-odesa',
+            '/local-services/sitemap-guides.xml': '/local-services/guides/story',
         }
         for freshness in ['fresh', 'stale']:
             def fake_request(url):
@@ -86,6 +87,23 @@ class PublicSeoTests(unittest.TestCase):
             location = origin + path if path.startswith('/') else path
             with self.subTest(path=path), self.assertRaises(ValueError):
                 seo.validate_sitemap_index(sitemap_index(*expected, location), origin)
+
+    def test_arbitrary_section_leaf_is_fetched_and_scoped_to_its_prefix(self):
+        origin = 'https://soulcuts.com.ua'
+        path = '/local-services/sitemap-guides.xml'
+        index = sitemap_index(*(origin + leaf for leaf in seo.REQUIRED_SITEMAPS), origin + path)
+        self.assertIn(origin + path, seo.validate_sitemap_index(index, origin))
+
+        with patch.object(seo, 'request', return_value=(200, {'content-type': 'application/xml'},
+                                                       sitemap(origin + '/local-services/guides/story').encode())) as request:
+            result = seo.probe_leaf(origin + path, origin)
+        request.assert_called_once_with(origin + path)
+        self.assertEqual(result['urls'], 1)
+
+        with patch.object(seo, 'request', return_value=(200, {'content-type': 'application/xml'},
+                                                       sitemap(origin + '/services/other-section').encode())):
+            with self.assertRaisesRegex(ValueError, 'outside /local-services/'):
+                seo.probe_leaf(origin + path, origin)
 
     def test_probe_rejects_redirect_that_loses_query(self):
         with patch.object(seo, 'request', return_value=(308, {'location': 'https://soulcuts.com.ua/services'}, b'')), patch('sys.argv', ['probe']):

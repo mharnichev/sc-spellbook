@@ -155,6 +155,15 @@ class ComposeTests(unittest.TestCase):
         self.assertNotEqual(services['public-site']['environment'].get('NUXT_PUBLIC_SITE_URL'),
                             'https://soulcuts.com.ua/blog')
 
+    def test_public_site_section_manifests_use_compose_dns(self):
+        services = self.config['services']
+        public_site = services['public-site']['environment']
+        self.assertEqual(
+            public_site['NUXT_SITEMAP_SECTION_MANIFESTS'],
+            'http://blog:3000/blog/sitemap-manifest.json,http://shop:3000/shop/sitemap-manifest.json',
+        )
+        self.assertNotIn('NUXT_SITEMAP_EXTRA_PATHS', public_site)
+
     def test_local_engine_defaults_preserve_existing_tags(self):
         env = {key: value for key, value in self.env.items() if key not in {'CADDY_IMAGE', 'POSTGRES_IMAGE'}}
         # Use an empty interpolation file so future production pins do not alter

@@ -79,6 +79,10 @@ soulcuts.com.ua {
 	handle @shop_balance_entries {
 		import direct_api
 	}
+	@private_sitemap_manifest path_regexp private_sitemap_manifest (?i)^/[a-z0-9]+(-[a-z0-9]+)*/sitemap-manifest\.json/?$
+	handle @private_sitemap_manifest {
+		respond 404
+	}
 	redir /shop /shop/ 308
 	handle /shop/* {
 		reverse_proxy shop:3000 {
