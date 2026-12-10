@@ -18,6 +18,12 @@ def sitemap(*urls):
     ) + '</urlset>'
 
 
+def sitemap_index(*urls):
+    return '<sitemapindex xmlns="http://www.sitemaps.org/schemas/sitemap/0.9">' + ''.join(
+        '<sitemap><loc>' + url + '</loc></sitemap>' for url in urls
+    ) + '</sitemapindex>'
+
+
 class PublicSeoTests(unittest.TestCase):
     def test_accepts_public_canonical_urls(self):
         self.assertEqual(seo.validate_sitemap(sitemap('https://soulcuts.com.ua/', 'https://soulcuts.com.ua/services/haircut'), 'https://soulcuts.com.ua'), 2)
@@ -39,14 +45,26 @@ class PublicSeoTests(unittest.TestCase):
 
     def test_probe_reports_success_and_degraded_fallback(self):
         origin = 'https://soulcuts.com.ua'
+        leaves = {
+            '/sitemap/barbershop.xml': '/services',
+            '/blog/sitemap.xml': '/blog/posts/story',
+            '/shop/sitemap-pages.xml': '/shop/',
+            '/shop/sitemap-categories-1.xml': '/shop/care/',
+            '/shop/sitemap-products-1.xml': '/shop/products/product',
+        }
         for freshness in ['fresh', 'stale']:
             def fake_request(url):
                 if '?seo_probe=1' in url:
                     return 308, {'location': origin + '/services?seo_probe=1'}, b''
                 if url.endswith('/robots.txt'):
-                    return 200, {'cache-control': 'no-store'}, ('Sitemap: ' + origin + '/sitemap.xml\nSitemap: ' + origin + '/blog/sitemap.xml\n').encode()
-                blog = url.endswith('/blog/sitemap.xml')
-                return 200, {'content-type': 'application/xml', 'x-sitemap-freshness': 'fresh' if blog else freshness}, sitemap(origin + ('/blog/posts/story' if blog else '/services')).encode()
+                    return 200, {'cache-control': 'no-store'}, ('Sitemap: ' + origin + '/sitemap.xml\n').encode()
+                path = url.removeprefix(origin)
+                headers = {'content-type': 'application/xml', 'x-sitemap-freshness': 'fresh'}
+                if path == '/sitemap.xml':
+                    return 200, headers, sitemap_index(*(origin + leaf for leaf in leaves)).encode()
+                if path == '/sitemap/barbershop.xml':
+                    headers['x-sitemap-freshness'] = freshness
+                return 200, headers, sitemap(origin + leaves[path]).encode()
             output = StringIO()
             with self.subTest(freshness=freshness), patch.object(seo, 'request', fake_request), patch('sys.argv', ['probe']), redirect_stdout(output):
                 if freshness == 'stale':
@@ -57,7 +75,15 @@ class PublicSeoTests(unittest.TestCase):
                     seo.main()
             result = json.loads(output.getvalue())
             self.assertEqual(result['success'], freshness == 'fresh')
-            self.assertEqual(len(result['checks']), 5)
+            self.assertEqual(len(result['checks']), 4 + len(leaves))
+
+    def test_sitemap_index_rejects_nested_and_external_sitemaps(self):
+        origin = 'https://soulcuts.com.ua'
+        expected = tuple(origin + path for path in seo.REQUIRED_SITEMAPS)
+        for path in ['/shop/sitemap.xml', '/sitemap.xml', 'https://other.example/blog/sitemap.xml']:
+            location = origin + path if path.startswith('/') else path
+            with self.subTest(path=path), self.assertRaises(ValueError):
+                seo.validate_sitemap_index(sitemap_index(*expected, location), origin)
 
     def test_probe_rejects_redirect_that_loses_query(self):
         with patch.object(seo, 'request', return_value=(308, {'location': 'https://soulcuts.com.ua/services'}, b'')), patch('sys.argv', ['probe']):
