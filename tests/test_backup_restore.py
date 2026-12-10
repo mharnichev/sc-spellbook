@@ -22,6 +22,15 @@ if os.environ.get('EXPECT_FRONTEND_LITERALS') and ('pull' in args or 'up' in arg
     refs = json.loads(os.environ['TEST_IMAGE_REFS'])
     assert os.environ.get('ADMIN_APP_IMAGE') == refs['admin-app']
     assert os.environ.get('SHOP_IMAGE') == refs['shop']
+if os.environ.get('EXPECT_BACKEND_ADMIN_SHOP_LITERALS') and ('pull' in args or 'up' in args):
+    if 'pull' in args:
+        assert args[-5:] == ['backend', 'booking-sms-reminders', 'migrate', 'admin-app', 'shop']
+    else:
+        assert args[-4:] == ['backend', 'booking-sms-reminders', 'admin-app', 'shop']
+    refs = json.loads(os.environ['TEST_IMAGE_REFS'])
+    assert os.environ.get('BACKEND_IMAGE') == refs['backend'] == refs['booking-sms-reminders']
+    assert os.environ.get('ADMIN_APP_IMAGE') == refs['admin-app']
+    assert os.environ.get('SHOP_IMAGE') == refs['shop']
 if os.environ.get('EXPECT_PUBLIC_ADMIN_LITERALS') and ('pull' in args or 'up' in args):
     assert args[-2:] == ['public-site', 'admin-app']
     refs = json.loads(os.environ['TEST_IMAGE_REFS'])
@@ -387,6 +396,14 @@ if mode=='accepted' and os.environ.get('CUTOVER_RESUMED')!='1' and not Path(os.e
         path.write_text(path.read_text().replace('backend_image@sha256:' + '1' * 64,
                                                 'backend_image@sha256:' + '7' * 64))
         (self.release_root / 'versions/deploy.scope').write_text('backend-admin\n')
+
+    def prepare_backend_admin_shop(self):
+        self.prepare_admin_shop()
+        path = self.previous / 'versions/production.env'
+        path.write_text(path.read_text().replace('backend_image@sha256:' + '1' * 64,
+                                                'backend_image@sha256:' + '7' * 64))
+        (self.release_root / 'versions/deploy.scope').write_text('backend-admin-shop\n')
+        self.env['EXPECT_BACKEND_ADMIN_SHOP_LITERALS'] = '1'
 
     def prepare_public_admin(self):
         self.prepare_admin_only()
@@ -859,6 +876,127 @@ sys.modules['alembic.script'].ScriptDirectory = types.SimpleNamespace(
                     if 'pull' in call or 'up' in call:
                         self.assertNotIn('--remove-orphans', call)
                         self.assertFalse(set(call) & {'shop', 'public-site', 'blog', 'caddy', 'postgres'})
+
+    def test_backend_admin_shop_pulls_and_updates_exact_services(self):
+        self.prepare_backend_admin_shop()
+        self.env.update(BACKEND_IMAGE='untrusted-backend', ADMIN_APP_IMAGE='untrusted-admin',
+                        SHOP_IMAGE='untrusted-shop')
+        result = self.run_script('deploy.sh')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.operations()
+        self.assertEqual([call[call.index('pull'):] for call in calls if 'pull' in call],
+                         [['pull', 'backend', 'booking-sms-reminders', 'migrate', 'admin-app', 'shop']])
+        self.assertEqual([call[call.index('up'):] for call in calls if 'up' in call],
+                         [['up', '-d', '--no-deps', 'backend', 'booking-sms-reminders', 'admin-app', 'shop']])
+        self.assertTrue(any(any('pg_dump' in arg for arg in call) for call in calls))
+        self.assertTrue(any(call[-1] == 'migrate' for call in calls))
+        self.assertFalse((self.path / 'backend-recovery-required').exists())
+        self.assertEqual((self.path / 'current').resolve(), self.release_root)
+
+    def test_backend_admin_shop_same_release_retry_only_redeploys_admin_and_shop(self):
+        self.prepare_backend_admin_shop()
+        self.env.pop('EXPECT_BACKEND_ADMIN_SHOP_LITERALS')
+        current = self.path / 'current'
+        current.unlink()
+        current.symlink_to(self.release_root)
+        self.env.update(ADMIN_APP_IMAGE='untrusted-admin', SHOP_IMAGE='untrusted-shop')
+        result = self.run_script('deploy.sh')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.operations()
+        self.assertEqual([call[call.index('pull'):] for call in calls if 'pull' in call],
+                         [['pull', 'admin-app', 'shop']])
+        self.assertEqual([call[call.index('up'):] for call in calls if 'up' in call],
+                         [['up', '-d', '--no-deps', 'admin-app', 'shop']])
+        self.assertTrue(any('app.core.migration_readiness' in call for call in calls))
+        self.assertFalse(any('stop' in call or 'run' in call or any('pg_dump' in arg for arg in call)
+                             for call in calls))
+        self.assertFalse((self.path / 'backend-recovery-required').exists())
+        self.assertEqual(current.resolve(), self.release_root)
+
+    def test_backend_admin_shop_requires_all_three_pins_and_unchanged_shared_configuration(self):
+        self.prepare_backend_admin_shop()
+        from runpy import run_path
+        module = run_path(str(self.release_root / 'scripts/admin-only-release.py'))
+        validate = module['admin_image']
+        new = module['images'].pins(self.release_root / 'versions/production.env')
+        previous_pins = self.previous / 'versions/production.env'
+        old = previous_pins.read_text()
+        self.assertEqual(validate(self.previous, self.release_root, backend_admin_shop=True),
+                         new['ADMIN_APP_IMAGE'])
+        self.assertEqual(validate(self.previous, self.release_root, backend_admin_shop=True, select_shop=True),
+                         new['SHOP_IMAGE'])
+        previous_pins.write_text('\n'.join(f'{key}={value}' for key, value in new.items()) + '\n')
+        self.assertFalse(validate(self.previous, self.release_root, backend_admin_shop=True))
+        self.assertEqual(validate(self.previous, self.release_root, backend_admin_shop=True, allow_unchanged=True),
+                         new['ADMIN_APP_IMAGE'])
+        self.assertEqual(validate(self.previous, self.release_root, backend_admin_shop=True,
+                                  allow_unchanged=True, select_shop=True), new['SHOP_IMAGE'])
+        previous_pins.write_text(old)
+
+        for key in ('BACKEND_IMAGE', 'ADMIN_APP_IMAGE', 'SHOP_IMAGE'):
+            previous_pins.write_text('\n'.join(
+                f'{key}={new[key]}' if line.startswith(key + '=') else line
+                for line in old.splitlines()) + '\n')
+            with self.subTest(pin=key):
+                self.assertFalse(validate(self.previous, self.release_root, backend_admin_shop=True))
+                self.assertFalse(validate(self.previous, self.release_root, backend_admin_shop=True,
+                                          allow_unchanged=True))
+        previous_pins.write_text('\n'.join(
+            'BLOG_IMAGE=local/blog:unexpected' if line.startswith('BLOG_IMAGE=') else line
+            for line in old.splitlines()) + '\n')
+        self.assertFalse(validate(self.previous, self.release_root, backend_admin_shop=True))
+        previous_pins.write_text(old)
+
+        for name in ('docker-compose.prod.yml', 'caddy/Caddyfile'):
+            candidate = self.release_root / name
+            original = candidate.read_bytes()
+            candidate.write_bytes(original + b'\n# unexpected edit\n')
+            with self.subTest(configuration=name):
+                self.assertFalse(validate(self.previous, self.release_root, backend_admin_shop=True))
+            candidate.write_bytes(original)
+
+    def test_backend_admin_shop_refuses_misaligned_inputs_before_docker(self):
+        for mutation in ('BACKEND_IMAGE', 'ADMIN_APP_IMAGE', 'SHOP_IMAGE', 'BLOG_IMAGE',
+                         'compose', 'caddy', 'missing-pins'):
+            with self.subTest(mutation=mutation):
+                test = BackupRestoreTests()
+                test.setUp()
+                self.addCleanup(test.doCleanups)
+                test.prepare_backend_admin_shop()
+                pins = test.release_root / 'versions/production.env'
+                new = dict(line.split('=', 1) for line in pins.read_text().splitlines())
+                previous_pins = test.previous / 'versions/production.env'
+                if mutation in ('BACKEND_IMAGE', 'ADMIN_APP_IMAGE', 'SHOP_IMAGE'):
+                    previous_pins.write_text('\n'.join(
+                        f'{mutation}={new[mutation]}' if line.startswith(mutation + '=') else line
+                        for line in previous_pins.read_text().splitlines()) + '\n')
+                elif mutation == 'BLOG_IMAGE':
+                    previous_pins.write_text('\n'.join(
+                        'BLOG_IMAGE=local/blog:unexpected' if line.startswith('BLOG_IMAGE=') else line
+                        for line in previous_pins.read_text().splitlines()) + '\n')
+                elif mutation == 'missing-pins':
+                    previous_pins.unlink()
+                else:
+                    name = 'docker-compose.prod.yml' if mutation == 'compose' else 'caddy/Caddyfile'
+                    (test.previous / name).write_text('unexpected change')
+                self.assertNotEqual(test.run_script('deploy.sh').returncode, 0)
+                self.assertFalse(test.calls.exists())
+
+    def test_backend_admin_shop_failures_preserve_current_and_never_broaden_scope(self):
+        for failure in ('FAIL_PULL', 'FAIL_UP', 'FAIL_HEALTH'):
+            with self.subTest(failure=failure):
+                test = BackupRestoreTests()
+                test.setUp()
+                self.addCleanup(test.doCleanups)
+                test.prepare_backend_admin_shop()
+                test.env[failure] = '1'
+                result = test.run_script('deploy.sh')
+                self.assertNotIn(result.returncode, (0, 3))
+                self.assertEqual((test.path / 'current').resolve(), test.previous)
+                for call in test.operations():
+                    if 'pull' in call or 'up' in call:
+                        self.assertNotIn('--remove-orphans', call)
+                        self.assertFalse(set(call) & {'public-site', 'blog', 'caddy', 'postgres'})
 
     def test_admin_only_failure_keeps_current_and_other_services(self):
         self.prepare_admin_only()

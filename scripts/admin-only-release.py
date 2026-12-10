@@ -23,15 +23,15 @@ SHOP_PAYMENT_CSP = (
 
 
 def admin_image(previous, current, *, allow_unchanged=False, backend_admin=False, backend_shop=False,
-                admin_shop=False, select_shop=False, shop_ingress=False,
+                backend_admin_shop=False, admin_shop=False, select_shop=False, shop_ingress=False,
                 select_caddy=False, public_admin=False, select_public=False, shop_seo=False):
     try:
         old = images.pins(previous / 'versions/production.env')
         new = images.pins(current / 'versions/production.env')
         changed = {key for key in new if new[key] != old[key]}
-        if sum((backend_admin, backend_shop, admin_shop, shop_ingress, public_admin, shop_seo)) > 1 or sum((select_shop, select_caddy, select_public)) > 1:
+        if sum((backend_admin, backend_shop, backend_admin_shop, admin_shop, shop_ingress, public_admin, shop_seo)) > 1 or sum((select_shop, select_caddy, select_public)) > 1:
             return ''
-        if (select_shop and not (admin_shop or backend_shop or shop_ingress or shop_seo)
+        if (select_shop and not (admin_shop or backend_shop or backend_admin_shop or shop_ingress or shop_seo)
                 or select_caddy and not (shop_ingress or shop_seo)
                 or select_public and not (public_admin or shop_seo)):
             return ''
@@ -51,6 +51,10 @@ def admin_image(previous, current, *, allow_unchanged=False, backend_admin=False
                 return ''
         elif backend_shop:
             if changed != {'BACKEND_IMAGE', 'SHOP_IMAGE'}:
+                return ''
+        elif backend_admin_shop:
+            if (changed != {'BACKEND_IMAGE', 'ADMIN_APP_IMAGE', 'SHOP_IMAGE'}
+                    and not (allow_unchanged and not changed)):
                 return ''
         elif backend_admin:
             if 'BACKEND_IMAGE' not in changed or changed - {'BACKEND_IMAGE', 'ADMIN_APP_IMAGE'}:
@@ -99,6 +103,7 @@ if __name__ == '__main__':
                       allow_unchanged='--allow-unchanged' in sys.argv[3:],
                       backend_admin='--backend-admin' in sys.argv[3:],
                       backend_shop='--backend-shop' in sys.argv[3:],
+                      backend_admin_shop='--backend-admin-shop' in sys.argv[3:],
                       admin_shop='--admin-shop' in sys.argv[3:],
                       shop_ingress='--shop-ingress' in sys.argv[3:],
                       shop_seo='--shop-seo' in sys.argv[3:],
