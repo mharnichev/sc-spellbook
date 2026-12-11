@@ -43,10 +43,11 @@ jobs:
           path = Path('/usr/local/libexec/sc-recovery-5f4ba45-v2/controller.py')
           tree = ast.parse(path.read_text())
           words = set((
-              'acquire acquired acquisition advisory already busy cache closed connect connection '
-              'controller could database enter expected failed failure held is lease lock mismatch missing '
-              'not order output permission pid poller process proof protocol refused release response result '
-              'returned row stdout stopped timeout unable unexpected worker '
+              'acquire acquired acquisition active advisory already busy cache checkpoint checkout close closed '
+              'connect connection controller could database dispatch enter expected failed failure fence held is '
+              'lease lock mismatch missing mono monobank not order output permission pid poller process proof '
+              'protocol quiesce recovery refused release response result returned row shop stdout stopped '
+              'timeout unavailable unable unexpected worker writer '
               'pg_try_advisory_lock pg_advisory_lock current_database'
           ).split())
 
@@ -54,9 +55,12 @@ jobs:
               item = copy.deepcopy(node)
               for value in ast.walk(item):
                   if isinstance(value, ast.Constant) and isinstance(value.value, str):
-                      terms = re.findall(r'[a-z_]+', value.value.lower())
-                      value.value = ' '.join(word for word in terms if word in words) or 'redacted'
-                  elif isinstance(value, ast.Constant) and type(value.value) is int:
+                      original = value.value.lower()
+                      terms = re.findall(r'pg_try_advisory_lock|pg_advisory_lock|current_database|[a-z]+', original)
+                      allowed = [word for word in terms if word in words]
+                      if original not in ('t', 'f'):
+                          value.value = original if allowed and re.fullmatch(r'[a-z_]{3,48}', original) else ' '.join(allowed) or 'redacted'
+                  elif isinstance(value, ast.Constant) and type(value.value) is int and value.value not in (7, 13, 150, 1396919372):
                       value.value = 0
               return ast.unparse(item)[:240]
 
@@ -78,6 +82,12 @@ jobs:
               current = parents[current]
               if isinstance(current, ast.If):
                   print('guard=' + sanitized(current.test))
+              if isinstance(current, ast.For):
+                  print('lock_pair_source=' + sanitized(current.iter))
+              if isinstance(current, ast.Try):
+                  for handler in current.handlers:
+                      if handler.type:
+                          print('exception_cleanup=' + sanitized(handler.type) + ':' + ','.join(sanitized(node) for node in handler.body)[:160])
               if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef)):
                   print('function=' + current.name)
                   break
