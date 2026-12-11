@@ -113,14 +113,14 @@ class CutoverTests(unittest.TestCase):
             subprocess.run([docker, 'stop', '--time', '5', container],
                            capture_output=True, text=True, timeout=15)
 
-    def test_schema_pair_targets_editorial_release(self):
+    def test_schema_pair_targets_pos_expiry_after_catalog_release(self):
         result = subprocess.run(
             [sys.executable, str(SCRIPT), 'schema-pair'], capture_output=True, text=True,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             result.stdout.strip(),
-            '0182_master_public_lastmod 0188_catalog_attributes',
+            '0188_catalog_attributes 0189_pos_bound_expiry',
         )
 
     def test_flag_edit_preserves_every_other_byte(self):

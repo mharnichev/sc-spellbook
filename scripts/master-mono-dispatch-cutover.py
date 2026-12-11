@@ -14,8 +14,8 @@ import tempfile
 import time
 
 
-SOURCE = '0182_master_public_lastmod'
-HEAD = '0188_catalog_attributes'
+SOURCE = '0188_catalog_attributes'
+HEAD = '0189_pos_bound_expiry'
 FLAG = 'MASTER_MONO_INVOICE_CREATE_ENABLED'
 REFUND_FLAG = 'SHOP_MONO_CHECKBOX_REFUNDS_ENABLED'
 CHECKOUT_FLAGS = ('SHOP_CHECKOUT_ENABLED', 'SHOP_CHECKOUT_PILOT_ENABLED')
