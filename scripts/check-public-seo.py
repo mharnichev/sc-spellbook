@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Read-only SEO release/monitoring probe. Exit nonzero on a broken public surface."""
 import argparse
+from html.parser import HTMLParser
 import json
 import re
 import subprocess
@@ -16,7 +17,8 @@ PRIVATE_PREFIXES = (
     '/blog/newsletter/unsubscribe',
 )
 SITEMAP_NAMESPACE = '{http://www.sitemaps.org/schemas/sitemap/0.9}'
-REQUIRED_SITEMAPS = {'/sitemap/barbershop.xml', '/blog/sitemap.xml', '/shop/sitemap-pages.xml'}
+REQUIRED_SITEMAPS = {'/sitemap/barbershop.xml', '/blog/sitemap.xml'}
+SHOP_PAGES_SITEMAP = '/shop/sitemap-pages.xml'
 SHOP_SITEMAP_SHARD = re.compile(r'/shop/sitemap-(categories|products)-[1-9][0-9]*\.xml')
 LOWER_HYPHENATED_SLUG = r'[a-z0-9]+(?:-[a-z0-9]+)*'
 SECTION_SITEMAP_LEAF = re.compile(
@@ -25,6 +27,31 @@ SECTION_SITEMAP_LEAF = re.compile(
 PUBLIC_SITEMAP_LEAF = re.compile(
     rf'(?:/sitemap/{LOWER_HYPHENATED_SLUG}\.xml|/{LOWER_HYPHENATED_SLUG}/sitemap(?:-{LOWER_HYPHENATED_SLUG})?\.xml)'
 )
+NOINDEX_DIRECTIVE = re.compile(r'(?<![a-z0-9_-])(?:noindex|none)(?![a-z0-9_-])', re.IGNORECASE)
+
+
+class RobotsMetaParser(HTMLParser):
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.noindex = False
+
+    def handle_starttag(self, tag, attrs):
+        if tag.lower() != 'meta':
+            return
+        values = {name.lower(): value or '' for name, value in attrs if name}
+        name = values.get('name', '').strip().lower()
+        if name in {'robots', 'googlebot', 'bingbot'} and NOINDEX_DIRECTIVE.search(values.get('content', '')):
+            self.noindex = True
+
+
+def shop_response_has_noindex(headers, body):
+    header_noindex = any(
+        NOINDEX_DIRECTIVE.search(value)
+        for value in headers.get('x-robots-tag', '').split(',')
+    )
+    meta = RobotsMetaParser()
+    meta.feed(body.decode('utf-8', errors='replace'))
+    return header_noindex or meta.noindex
 
 
 def sitemap_locations(body, origin, *, index=False, allow_empty=False):
@@ -62,13 +89,17 @@ def validate_sitemap(body, origin, *, blog=False, scope=None, allow_empty=False)
     return len(locations)
 
 
-def validate_sitemap_index(body, origin):
+def validate_sitemap_index(body, origin, *, shop_indexing=True):
     locations = sitemap_locations(body, origin, index=True)
     paths = {urlsplit(location).path for location in locations}
     if (not REQUIRED_SITEMAPS <= paths
             or '/shop/sitemap.xml' in paths
             or any(not PUBLIC_SITEMAP_LEAF.fullmatch(path) for path in paths)):
         raise ValueError('Sitemap index contains a missing or unexpected leaf')
+    if shop_indexing and SHOP_PAGES_SITEMAP not in paths:
+        raise ValueError('Indexable shop is missing its sitemap leaf')
+    if not shop_indexing and any(path.startswith('/shop/') for path in paths):
+        raise ValueError('Shop sitemap leaves advertised while Shop has noindex')
     return locations
 
 
@@ -102,13 +133,15 @@ def request(url):
         for line in headers_path.read_text().splitlines():
             if ':' in line:
                 name, value = line.split(':', 1)
-                headers[name.lower()] = value.strip()
+                key = name.lower()
+                headers[key] = ', '.join(filter(None, (headers.get(key, ''), value.strip())))
         return int(result.stdout), headers, body_path.read_bytes()
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('--origin', default='https://soulcuts.com.ua')
+    parser.add_argument('--expect-shop-indexing', choices=('enabled', 'disabled'))
     args = parser.parse_args()
     url = urlsplit(args.origin)
     if url.scheme != 'https' or not url.hostname or url.path not in ('', '/') or url.query or url.fragment or url.username or url.password or url.port:
@@ -133,10 +166,17 @@ def main():
     if 'no-store' not in cache_directives:
         raise ValueError('robots.txt must disable CDN storage after a release')
     checks.append({'check': 'robots', 'status': status})
+    shop_status, shop_headers, shop_body = request(origin + '/shop/')
+    if shop_status != 200 or 'text/html' not in shop_headers.get('content-type', '').lower():
+        raise ValueError(f'Shop home failed (HTTP {shop_status})')
+    shop_indexing = not shop_response_has_noindex(shop_headers, shop_body)
+    if args.expect_shop_indexing and shop_indexing != (args.expect_shop_indexing == 'enabled'):
+        raise ValueError(f'Shop indexing is not {args.expect_shop_indexing} as expected')
+    checks.append({'check': 'shop_indexing', 'enabled': shop_indexing})
     status, headers, body = request(index_url)
     if status != 200 or 'xml' not in headers.get('content-type', ''):
         raise ValueError(f'Sitemap index endpoint failed (HTTP {status})')
-    leaves = validate_sitemap_index(body, origin)
+    leaves = validate_sitemap_index(body, origin, shop_indexing=shop_indexing)
     checks.append({'check': 'sitemap_index', 'url': index_url, 'status': status, 'leaves': len(leaves),
                    'cache': headers.get('x-sitemap-freshness', 'not-reported')})
     with ThreadPoolExecutor(max_workers=4) as executor:

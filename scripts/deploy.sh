@@ -67,6 +67,8 @@ BACKEND_CHANGED=false
 [[ "${previous_backend}" == "${next_backend}" ]] || BACKEND_CHANGED=true
 # Release pins, not inherited shell overrides, define backend-change ownership.
 export BACKEND_IMAGE="${next_backend}"
+# Keep the Shop search setting tied to this release's Compose environment file.
+unset NUXT_PUBLIC_SEARCH_INDEXING_ENABLED
 REQUIRED_SCOPE=""
 admin_only_image=""
 shop_only_image=""
@@ -167,7 +169,7 @@ compose --profile release run --rm --no-deps --entrypoint python migrate -c \
   'try:
     import sys
     from app.core.config import Settings
-    Settings()
+    settings = Settings()
     import app.core.proxy_trust
     import app.core.migration_readiness
     import app.core.background_workers
@@ -187,7 +189,28 @@ compose --profile release run --rm --no-deps --entrypoint python migrate -c \
     if ScriptDirectory.from_config(Config("alembic.ini")).get_heads() != [sys.argv[1]]:
         raise RuntimeError("Unexpected migration head")
 except Exception:
-    raise SystemExit("Backend release preflight failed: settings, modules or schema contract unavailable") from None' "${target_schema}"
+    raise SystemExit("Backend release preflight failed: settings, modules or schema contract unavailable") from None
+
+if sys.argv[1] == "0188_catalog_attributes":
+    try:
+        from sqlalchemy import create_engine, text
+        engine = create_engine(settings.sqlalchemy_sync_database_uri, connect_args={"connect_timeout": 5})
+        try:
+            with engine.begin() as connection:
+                connection.exec_driver_sql("SET TRANSACTION READ ONLY")
+                connection.exec_driver_sql("SET LOCAL statement_timeout = 5000")
+                available = connection.execute(text("""
+                    SELECT EXISTS (SELECT 1 FROM pg_extension WHERE extname = :extension)
+                        OR (has_database_privilege(current_database(), :permission)
+                            AND has_schema_privilege(:schema, :permission)
+                            AND EXISTS (SELECT 1 FROM pg_available_extensions WHERE name = :extension))
+                """), {"extension": "pg_trgm", "permission": "CREATE", "schema": "public"}).scalar_one()
+        finally:
+            engine.dispose()
+        if not available:
+            raise RuntimeError("Required extension is unavailable to the migration role")
+    except Exception:
+        raise SystemExit("Backend release preflight failed: the migration role cannot use pg_trgm; no writers stopped") from None' "${target_schema}"
 source_matches="$(compose exec -T postgres sh -ec '
   export PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=5000 -c lock_timeout=1000"
   exec psql -XqAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"

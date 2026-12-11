@@ -113,14 +113,14 @@ class CutoverTests(unittest.TestCase):
             subprocess.run([docker, 'stop', '--time', '5', container],
                            capture_output=True, text=True, timeout=15)
 
-    def test_schema_pair_targets_shop_redirects(self):
+    def test_schema_pair_targets_editorial_release(self):
         result = subprocess.run(
             [sys.executable, str(SCRIPT), 'schema-pair'], capture_output=True, text=True,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             result.stdout.strip(),
-            '0176_admin_mfa_security 0182_master_public_lastmod',
+            '0182_master_public_lastmod 0188_catalog_attributes',
         )
 
     def test_flag_edit_preserves_every_other_byte(self):

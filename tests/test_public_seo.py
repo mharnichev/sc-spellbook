@@ -61,6 +61,10 @@ class PublicSeoTests(unittest.TestCase):
                     return 308, {'location': origin + '/services?seo_probe=1'}, b''
                 if url.endswith('/robots.txt'):
                     return 200, {'cache-control': 'no-store'}, ('Sitemap: ' + origin + '/sitemap.xml\n').encode()
+                if url == origin + '/shop/':
+                    return 200, {
+                        'content-type': 'text/html', 'x-robots-tag': 'index, follow',
+                    }, b'<html><head><meta name="robots" content="index, follow"></head></html>'
                 path = url.removeprefix(origin)
                 headers = {'content-type': 'application/xml', 'x-sitemap-freshness': 'fresh'}
                 if path == '/sitemap.xml':
@@ -69,7 +73,9 @@ class PublicSeoTests(unittest.TestCase):
                     headers['x-sitemap-freshness'] = freshness
                 return 200, headers, sitemap(origin + leaves[path]).encode()
             output = StringIO()
-            with self.subTest(freshness=freshness), patch.object(seo, 'request', fake_request), patch('sys.argv', ['probe']), redirect_stdout(output):
+            argv = ['probe', '--expect-shop-indexing', 'enabled']
+            with (self.subTest(freshness=freshness), patch.object(seo, 'request', fake_request),
+                  patch('sys.argv', argv), redirect_stdout(output)):
                 if freshness == 'stale':
                     with self.assertRaises(SystemExit) as error:
                         seo.main()
@@ -78,11 +84,16 @@ class PublicSeoTests(unittest.TestCase):
                     seo.main()
             result = json.loads(output.getvalue())
             self.assertEqual(result['success'], freshness == 'fresh')
-            self.assertEqual(len(result['checks']), 4 + len(leaves))
+            self.assertEqual(len(result['checks']), 5 + len(leaves))
+
+        with (patch.object(seo, 'request', fake_request),
+              patch('sys.argv', ['probe', '--expect-shop-indexing', 'disabled'])):
+            with self.assertRaisesRegex(ValueError, 'Shop indexing is not disabled'):
+                seo.main()
 
     def test_sitemap_index_rejects_nested_and_external_sitemaps(self):
         origin = 'https://soulcuts.com.ua'
-        expected = tuple(origin + path for path in seo.REQUIRED_SITEMAPS)
+        expected = tuple(origin + path for path in seo.REQUIRED_SITEMAPS | {seo.SHOP_PAGES_SITEMAP})
         for path in ['/shop/sitemap.xml', '/sitemap.xml', 'https://other.example/blog/sitemap.xml']:
             location = origin + path if path.startswith('/') else path
             with self.subTest(path=path), self.assertRaises(ValueError):
@@ -91,7 +102,8 @@ class PublicSeoTests(unittest.TestCase):
     def test_arbitrary_section_leaf_is_fetched_and_scoped_to_its_prefix(self):
         origin = 'https://soulcuts.com.ua'
         path = '/local-services/sitemap-guides.xml'
-        index = sitemap_index(*(origin + leaf for leaf in seo.REQUIRED_SITEMAPS), origin + path)
+        required = seo.REQUIRED_SITEMAPS | {seo.SHOP_PAGES_SITEMAP}
+        index = sitemap_index(*(origin + leaf for leaf in required), origin + path)
         self.assertIn(origin + path, seo.validate_sitemap_index(index, origin))
 
         with patch.object(seo, 'request', return_value=(200, {'content-type': 'application/xml'},
@@ -104,6 +116,29 @@ class PublicSeoTests(unittest.TestCase):
                                                        sitemap(origin + '/services/other-section').encode())):
             with self.assertRaisesRegex(ValueError, 'outside /local-services/'):
                 seo.probe_leaf(origin + path, origin)
+
+    def test_closed_shop_cannot_advertise_any_urlset(self):
+        origin = 'https://soulcuts.com.ua'
+        core = [origin + path for path in seo.REQUIRED_SITEMAPS]
+        self.assertEqual(seo.validate_sitemap_index(sitemap_index(*core), origin, shop_indexing=False), core)
+        for path in [seo.SHOP_PAGES_SITEMAP, '/shop/sitemap-products-1.xml']:
+            with self.assertRaisesRegex(ValueError, 'while Shop has noindex'):
+                seo.validate_sitemap_index(sitemap_index(*core, origin + path), origin, shop_indexing=False)
+
+    def test_shop_noindex_is_detected_in_meta_and_http_directives(self):
+        cases = [
+            ({}, b'<meta name="robots" content="noindex, nofollow">'),
+            ({}, b'<meta content="none" name="googlebot">'),
+            ({'x-robots-tag': 'index, follow, googlebot: noindex'}, b'<html></html>'),
+            ({'x-robots-tag': 'NOINDEX'}, b'<html></html>'),
+        ]
+        for headers, body in cases:
+            with self.subTest(headers=headers, body=body):
+                self.assertTrue(seo.shop_response_has_noindex(headers, body))
+        self.assertFalse(seo.shop_response_has_noindex(
+            {'x-robots-tag': 'index, follow'},
+            b'<meta name="robots" content="index, follow, noarchive">',
+        ))
 
     def test_probe_rejects_redirect_that_loses_query(self):
         with patch.object(seo, 'request', return_value=(308, {'location': 'https://soulcuts.com.ua/services'}, b'')), patch('sys.argv', ['probe']):
