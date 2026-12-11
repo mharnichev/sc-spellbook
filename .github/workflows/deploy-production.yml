@@ -44,9 +44,10 @@ jobs:
           tree = ast.parse(path.read_text())
           words = set((
               'acquire acquired acquisition advisory already busy cache closed connect connection '
-              'controller could database enter failed failure held is lease lock mismatch missing '
-              'not order permission poller proof refused release response returned timeout unable unexpected '
-              'worker pg_try_advisory_lock pg_advisory_lock current_database'
+              'controller could database enter expected failed failure held is lease lock mismatch missing '
+              'not order output permission pid poller process proof protocol refused release response result '
+              'returned row stdout stopped timeout unable unexpected worker '
+              'pg_try_advisory_lock pg_advisory_lock current_database'
           ).split())
 
           def sanitized(node):
@@ -61,18 +62,23 @@ jobs:
 
           line = 179
           parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
-          matches = [node for node in ast.walk(tree) if isinstance(node, ast.Raise) and node.lineno == line]
-          assert len(matches) == 1, 'Expected exactly one raise at the logged controller line'
-          current = matches[0]
-          print('exception=' + sanitized(current))
+          statements = [node for node in ast.walk(tree) if isinstance(node, ast.stmt)
+                        and not isinstance(node, (ast.ClassDef, ast.FunctionDef, ast.AsyncFunctionDef))]
+          matches = [node for node in statements if node.lineno <= line <= node.end_lineno]
+          if matches:
+              current = min(matches, key=lambda node: node.end_lineno - node.lineno)
+          else:
+              current = min(statements, key=lambda node: abs(node.lineno - line))
+          print('statement=' + sanitized(current))
+          nearby = sorted((node for node in statements if node is not current and abs(node.lineno - line) <= 5
+                           and isinstance(node, (ast.Raise, ast.Assign, ast.Expr, ast.With))), key=lambda node: node.lineno)
+          for node in nearby[:6]:
+              print('nearby_step=' + sanitized(node))
           while current in parents:
               current = parents[current]
               if isinstance(current, ast.If):
                   print('guard=' + sanitized(current.test))
               if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef)):
                   print('function=' + current.name)
-                  for item in current.body:
-                      if line - 10 <= item.lineno < line and isinstance(item, (ast.Assign, ast.Expr)):
-                          print('preceding_step=' + sanitized(item))
                   break
           PY
