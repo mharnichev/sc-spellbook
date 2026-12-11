@@ -1,80 +1,78 @@
-name: Deploy production
+name: Inspect production database lease
 
 on:
-  push:
-    branches:
-      - main
   workflow_dispatch:
+
+permissions: {}
 
 concurrency:
   group: production
   cancel-in-progress: false
 
 jobs:
-  deploy:
+  inspect:
+    if: github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/fix/inspect-production-lease'
     runs-on: ubuntu-latest
     environment: production
-    env:
-      CADDY_ENV_FILE: env/caddy.env.example
-      POSTGRES_ENV_FILE: env/postgres.env.example
-      BACKEND_ENV_FILE: env/backend.env.example
-      PUBLIC_SITE_ENV_FILE: env/public-site.env.example
-      BLOG_ENV_FILE: env/blog.env.example
-      ADMIN_APP_ENV_FILE: env/admin-app.env.example
-      SHOP_ENV_FILE: env/shop.env.example
     steps:
-      - name: Checkout
-        uses: actions/checkout@v4
-
-      - name: Validate Docker Compose
-        run: docker compose --env-file versions/production.env -f docker-compose.prod.yml config -q
-
-      - name: Configure SSH
+      - name: Identify the lease controller guard
         env:
+          HOST: ${{ secrets.PRODUCTION_HOST }}
+          PORT: ${{ secrets.PRODUCTION_PORT }}
+          USER: ${{ secrets.PRODUCTION_USER }}
           SSH_KEY: ${{ secrets.PRODUCTION_SSH_KEY }}
           KNOWN_HOSTS: ${{ secrets.PRODUCTION_KNOWN_HOSTS }}
         run: |
-          install -m 0700 -d ~/.ssh
-          printf '%s\n' "$SSH_KEY" > ~/.ssh/id_ed25519
-          chmod 0600 ~/.ssh/id_ed25519
-          printf '%s\n' "$KNOWN_HOSTS" > ~/.ssh/known_hosts
-          chmod 0644 ~/.ssh/known_hosts
+          set -Eeuo pipefail
+          umask 077
+          key_file="$(mktemp)"
+          known_hosts_file="$(mktemp)"
+          trap 'rm -f "$key_file" "$known_hosts_file"' EXIT
+          printf '%s\n' "$SSH_KEY" > "$key_file"
+          printf '%s\n' "$KNOWN_HOSTS" > "$known_hosts_file"
+          unset SSH_KEY KNOWN_HOSTS
+          ssh -F /dev/null -p "${PORT:-22}" -i "$key_file" \
+            -o BatchMode=yes -o IdentitiesOnly=yes -o StrictHostKeyChecking=yes \
+            -o UserKnownHostsFile="$known_hosts_file" -o ConnectTimeout=10 \
+            "$USER@$HOST" 'python3 -I -B -' <<'PY'
+          import ast
+          import copy
+          import re
+          from pathlib import Path
 
-      - name: Upload release
-        env:
-          HOST: ${{ secrets.PRODUCTION_HOST }}
-          PORT: ${{ secrets.PRODUCTION_PORT }}
-          USER: ${{ secrets.PRODUCTION_USER }}
-        run: |
-          release_id="$(date -u +%Y%m%dT%H%M%SZ)-${GITHUB_SHA::7}"
-          echo "RELEASE_ID=$release_id" >> "$GITHUB_ENV"
-          ssh -p "${PORT:-22}" "$USER@$HOST" "mkdir -p /opt/soulcuts/releases/$release_id"
-          rsync -az --delete \
-            -e "ssh -p ${PORT:-22}" \
-            --exclude ".git" \
-            --exclude "graphify-out" \
-            --exclude "*/graphify-out" \
-            ./ "$USER@$HOST:/opt/soulcuts/releases/$release_id/"
+          path = Path('/usr/local/libexec/sc-recovery-5f4ba45-v2/controller.py')
+          tree = ast.parse(path.read_text())
+          words = set((
+              'acquire acquired acquisition advisory already busy cache closed connect connection '
+              'controller could database enter failed failure held is lease lock mismatch missing '
+              'not order permission poller proof refused release response returned timeout unable unexpected '
+              'worker pg_try_advisory_lock pg_advisory_lock current_database'
+          ).split())
 
-      - name: Login to GHCR on server
-        env:
-          HOST: ${{ secrets.PRODUCTION_HOST }}
-          PORT: ${{ secrets.PRODUCTION_PORT }}
-          USER: ${{ secrets.PRODUCTION_USER }}
-          GHCR_USERNAME: ${{ secrets.GHCR_USERNAME }}
-          GHCR_TOKEN: ${{ secrets.GHCR_READ_TOKEN }}
-        run: |
-          printf '%s' "$GHCR_TOKEN" | ssh -p "${PORT:-22}" "$USER@$HOST" \
-            "docker login ghcr.io -u '$GHCR_USERNAME' --password-stdin"
+          def sanitized(node):
+              item = copy.deepcopy(node)
+              for value in ast.walk(item):
+                  if isinstance(value, ast.Constant) and isinstance(value.value, str):
+                      terms = re.findall(r'[a-z_]+', value.value.lower())
+                      value.value = ' '.join(word for word in terms if word in words) or 'redacted'
+                  elif isinstance(value, ast.Constant) and type(value.value) is int:
+                      value.value = 0
+              return ast.unparse(item)[:240]
 
-      - name: Deploy release
-        env:
-          HOST: ${{ secrets.PRODUCTION_HOST }}
-          PORT: ${{ secrets.PRODUCTION_PORT }}
-          USER: ${{ secrets.PRODUCTION_USER }}
-        run: |
-          ssh -p "${PORT:-22}" "$USER@$HOST" \
-            "cd /opt/soulcuts/releases/$RELEASE_ID && bash scripts/deploy.sh"
-
-      - name: Verify public SEO
-        run: python3 -B scripts/check-public-seo.py
+          line = 179
+          parents = {child: parent for parent in ast.walk(tree) for child in ast.iter_child_nodes(parent)}
+          matches = [node for node in ast.walk(tree) if isinstance(node, ast.Raise) and node.lineno == line]
+          assert len(matches) == 1, 'Expected exactly one raise at the logged controller line'
+          current = matches[0]
+          print('exception=' + sanitized(current))
+          while current in parents:
+              current = parents[current]
+              if isinstance(current, ast.If):
+                  print('guard=' + sanitized(current.test))
+              if isinstance(current, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                  print('function=' + current.name)
+                  for item in current.body:
+                      if line - 10 <= item.lineno < line and isinstance(item, (ast.Assign, ast.Expr)):
+                          print('preceding_step=' + sanitized(item))
+                  break
+          PY
