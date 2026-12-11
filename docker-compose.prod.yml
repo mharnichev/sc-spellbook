@@ -108,6 +108,7 @@ services:
       NUXT_APP_BASE_URL: /shop/
       NUXT_API_BASE: http://backend:8000/api/v1
       NUXT_PUBLIC_API_BASE: /api/v1
+      NUXT_PUBLIC_SEARCH_INDEXING_ENABLED: ${NUXT_PUBLIC_SEARCH_INDEXING_ENABLED:-false}
     expose:
       - "3000"
     healthcheck:

@@ -27,7 +27,16 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Validate Docker Compose
-        run: docker compose --env-file versions/production.env -f docker-compose.prod.yml config -q
+        id: release_config
+        run: |
+          set -euo pipefail
+          docker compose --env-file versions/production.env -f docker-compose.prod.yml config -q
+          case "$(sed -n 's/^NUXT_PUBLIC_SEARCH_INDEXING_ENABLED=//p' versions/production.env)" in
+            false) mode=disabled ;;
+            true) mode=enabled ;;
+            *) echo 'Shop indexing flag must be true or false.' >&2; exit 1 ;;
+          esac
+          printf 'shop_indexing=%s\n' "$mode" >> "$GITHUB_OUTPUT"
 
       - name: Configure SSH
         env:
@@ -77,4 +86,6 @@ jobs:
             "cd /opt/soulcuts/releases/$RELEASE_ID && bash scripts/deploy.sh"
 
       - name: Verify public SEO
-        run: python3 -B scripts/check-public-seo.py
+        env:
+          SHOP_INDEXING: ${{ steps.release_config.outputs.shop_indexing }}
+        run: python3 -B scripts/check-public-seo.py --expect-shop-indexing "$SHOP_INDEXING"
