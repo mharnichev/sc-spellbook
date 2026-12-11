@@ -477,6 +477,8 @@ The barbershop generates `robots.txt`, the root index at `/sitemap.xml` and its 
 
 URL-level `lastmod` is included only when a source provides a known published-content date, file date or catalogue change time. The root index reports known database change times for each catalogue shard, including URL removals. Unknown dates are omitted. Build, cache refresh and request times do not set URL-level `lastmod`.
 
+The root index and the barbershop, blog and shop sitemap XML use weak ETags based on their XML content. The same tag remains valid across compressed and uncompressed responses. A matching `If-None-Match` receives HTTP 304.
+
 Build and verify the corresponding Nuxt apps before shipping new sitemap registrations. Use the blog's production base URL (`NUXT_APP_BASE_URL=/blog/`, `NUXT_PUBLIC_BLOG_SITE_URL=https://soulcuts.com.ua/blog`) and verify each URL listed by the root index against the canonical host.
 
 Each public-site process shares concurrent sitemap refreshes. The root index caches successful XML for one minute and can serve its last successful snapshot for up to one hour. Each section manifest has a six-second timeout. The barbershop leaf caches successful XML for 15 minutes and can serve its last successful snapshot for up to 24 hours, with a five-second timeout for API calls. Snapshots are kept in process memory. When a refresh fails and there is no usable snapshot, the response is HTTP 502. Check `X-Sitemap-Freshness` on both endpoints. The barbershop leaf also reports `X-Sitemap-Age-Seconds` and `X-Sitemap-Last-Success`.
