@@ -52,7 +52,10 @@ soulcuts.com.ua {
 
 	header /robots.txt >Cache-Control "no-store"
 	respond /support-widget 404
-	@shop_pages path /shop /shop/*
+	@shop_pages {
+		path /shop /shop/*
+		not path_regexp ^/shop/sitemap(?:-[a-z0-9]+)*\.xml$
+	}
 	header @shop_pages Cache-Control "no-store, private"
 	@shop_payment_pages path /shop/checkout /shop/checkout/* /shop/payment/* /shop/cabinet/orders/*
 	header @shop_payment_pages Content-Security-Policy "frame-src https://pay.mbnk.biz https://pay.monobank.ua"
@@ -75,6 +78,10 @@ soulcuts.com.ua {
 	}
 	handle @shop_balance_entries {
 		import direct_api
+	}
+	@private_sitemap_manifest path_regexp private_sitemap_manifest (?i)^/[a-z0-9]+(-[a-z0-9]+)*/sitemap-manifest\.json/?$
+	handle @private_sitemap_manifest {
+		respond 404
 	}
 	redir /shop /shop/ 308
 	handle /shop/* {

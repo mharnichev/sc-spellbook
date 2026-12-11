@@ -66,9 +66,28 @@ class CaddyPilotTests(unittest.TestCase):
             with self.subTest(path=path):
                 result = self.request(path)
                 self.assertTrue(result.stdout.startswith(f'{upstream}|{path}|'), result.stdout)
-                if path.startswith('/shop/'):
+                if path == '/shop/sitemap.xml':
+                    self.assertNotIn('Cache-Control: no-store, private', result.stderr)
+                elif path.startswith('/shop/'):
                     self.assertNotIn('x-robots-tag:', result.stderr.lower())
                     self.assertIn('Cache-Control: no-store, private', result.stderr)
+
+    def test_section_sitemap_manifests_are_private_before_section_proxies(self):
+        for path in ('/blog/sitemap-manifest.json', '/blog/sitemap-manifest.json/',
+                     '/shop/sitemap-manifest.json?source=public', '/local-services/sitemap-manifest.json',
+                     '/BLOG/sitemap-manifest.json'):
+            with self.subTest(path=path):
+                result = self.request(path, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('404', result.stderr)
+                self.assertNotIn('blog|', result.stdout)
+                self.assertNotIn('shop|', result.stdout)
+
+        for path, upstream in (('/blog/sitemap-manifest.json/archive', 'blog'),
+                               ('/shop/sitemap-manifest.json/archive', 'shop')):
+            with self.subTest(path=path):
+                result = self.request(path)
+                self.assertTrue(result.stdout.startswith(f'{upstream}|{path}|'), result.stdout)
 
     def test_shop_preserves_private_route_noindex_from_upstream(self):
         self.assertIn('x-robots-tag: noindex, nofollow', self.request('/shop/favorites').stderr.lower())
