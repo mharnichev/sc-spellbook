@@ -1,6 +1,7 @@
 """Hold the database locks shared with production recovery."""
 
 import argparse
+from contextlib import ExitStack
 import json
 import os
 from pathlib import Path
@@ -12,12 +13,16 @@ import time
 
 PACKAGE = Path("/usr/local/libexec/sc-recovery-5f4ba45-v2")
 APP = Path("/opt/soulcuts")
+RECONCILIATION_LEASE_BUSY = "reconciliation_lease_busy"
+LEASE_ACQUISITION_RETRY_SECONDS = 45
+LEASE_ACQUISITION_RETRY_INTERVAL_SECONDS = 2
 SAFE_FAILURE_CODES = frozenset({
     "invalid_lease_owner_or_duration",
     "invalid_lease_release",
     "docker_override_refused",
     "wrong_postgres_service",
     "wrong_release_database",
+    RECONCILIATION_LEASE_BUSY,
     "top_cache_lease_busy",
     "top_cache_lease_lost",
     "proof_lease_timeout",
@@ -52,6 +57,24 @@ def stop(_signum, _frame):
     raise InterruptedError
 
 
+def acquire_lease(stack, lease_factory, argv, seconds):
+    deadline = time.monotonic() + LEASE_ACQUISITION_RETRY_SECONDS
+    while True:
+        try:
+            lease = stack.enter_context(lease_factory(argv, seconds=seconds))
+        except RuntimeError as error:
+            if error.args != (RECONCILIATION_LEASE_BUSY,):
+                raise
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                raise
+            time.sleep(min(LEASE_ACQUISITION_RETRY_INTERVAL_SECONDS, remaining))
+            if time.monotonic() >= deadline:
+                raise
+        else:
+            return lease
+
+
 def hold(args):
     if not 30 <= args.seconds <= 1800 or os.geteuid() == 0:
         raise RuntimeError("invalid_lease_owner_or_duration")
@@ -73,8 +96,9 @@ def hold(args):
             'exec psql -XqAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB"']
     for signum in (signal.SIGHUP, signal.SIGINT, signal.SIGTERM):
         signal.signal(signum, stop)
-    deadline = time.monotonic() + args.seconds
-    with Lease(argv, seconds=args.seconds) as lease:
+    with ExitStack() as lease_stack:
+        lease = acquire_lease(lease_stack, Lease, argv, args.seconds)
+        deadline = time.monotonic() + args.seconds
         lease.query("ROLLBACK;")
         if lease.query("SELECT current_database();") != "barbershop_platform":
             raise RuntimeError("wrong_release_database")
