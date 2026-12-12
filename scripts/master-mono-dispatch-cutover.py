@@ -14,8 +14,8 @@ import tempfile
 import time
 
 
-SOURCE = '0188_catalog_attributes'
-HEAD = '0189_pos_bound_expiry'
+SOURCE = '0189_pos_bound_expiry'
+HEAD = '0190_category_redirect_forms'
 FLAG = 'MASTER_MONO_INVOICE_CREATE_ENABLED'
 REFUND_FLAG = 'SHOP_MONO_CHECKBOX_REFUNDS_ENABLED'
 CHECKOUT_FLAGS = ('SHOP_CHECKOUT_ENABLED', 'SHOP_CHECKOUT_PILOT_ENABLED')
