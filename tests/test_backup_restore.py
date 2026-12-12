@@ -415,6 +415,25 @@ if mode=='accepted' and os.environ.get('CUTOVER_RESUMED')!='1' and not Path(os.e
         (self.release_root / 'versions/deploy.scope').write_text('public-admin\n')
         self.env['EXPECT_PUBLIC_ADMIN_LITERALS'] = '1'
 
+    def test_public_only_scope(self):
+        self.prepare_public_admin()
+        self.env.pop('EXPECT_PUBLIC_ADMIN_LITERALS')
+        (self.release_root / 'versions/deploy.scope').write_text('public-site\n')
+        path = self.previous / 'versions/production.env'
+        path.write_text(path.read_text().replace('admin_app_image@sha256:' + '6' * 64,
+                                                'admin_app_image@sha256:' + '3' * 64))
+        result = self.run_script('deploy.sh')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.operations()
+        self.assertEqual([c[c.index('pull'):] for c in calls if 'pull' in c], [['pull', 'public-site']])
+        self.assertEqual([c[c.index('up'):] for c in calls if 'up' in c], [['up', '-d', '--no-deps', 'public-site']])
+
+    def test_public_only_rejects_admin_change(self):
+        self.prepare_public_admin()
+        (self.release_root / 'versions/deploy.scope').write_text('public-site\n')
+        self.assertNotEqual(self.run_script('deploy.sh').returncode, 0)
+        self.assertFalse(self.calls.exists())
+
     def test_public_admin_only_pulls_and_updates_its_literal_images(self):
         self.prepare_public_admin()
         self.env.update(PUBLIC_SITE_IMAGE='untrusted-public', ADMIN_APP_IMAGE='untrusted-admin',

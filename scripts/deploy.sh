@@ -90,7 +90,14 @@ if [[ -f "${ROOT_DIR}/versions/deploy.scope" ]]; then
       shop_only_image="$(python3 "${ROOT_DIR}/scripts/admin-only-release.py" "${PREVIOUS_RELEASE}" "${ROOT_DIR}" --backend-shop --shop-image)"
       [[ -n "${shop_only_image}" ]] || { echo 'Required backend/Shop scope refused.' >&2; exit 1; }
       export SHOP_IMAGE="${shop_only_image}" ;;
-    public-admin)
+    public-site|public-admin)
+      if [[ "${REQUIRED_SCOPE}" == public-site ]]; then
+        cmp -s <(sed '/^PUBLIC_SITE_IMAGE=/d' "${PREVIOUS_RELEASE}/versions/production.env") \
+               <(sed '/^PUBLIC_SITE_IMAGE=/d' "${ROOT_DIR}/versions/production.env") || {
+          echo 'Unexpected non-public configuration change.' >&2
+          exit 1
+        }
+      fi
       admin_only_image="$(python3 "${ROOT_DIR}/scripts/admin-only-release.py" "${PREVIOUS_RELEASE}" "${ROOT_DIR}" --public-admin --allow-unchanged)"
       public_only_image="$(python3 "${ROOT_DIR}/scripts/admin-only-release.py" "${PREVIOUS_RELEASE}" "${ROOT_DIR}" --public-admin --allow-unchanged --public-image)"
       [[ -n "${public_only_image}" ]] || { echo 'Required public/admin scope refused.' >&2; exit 1; }
@@ -254,7 +261,9 @@ else
   fi
   if [[ -n "${admin_only_image}" ]]; then
     export ADMIN_APP_IMAGE="${admin_only_image}"
-    if [[ "${REQUIRED_SCOPE}" == public-admin ]]; then
+    if [[ "${REQUIRED_SCOPE}" == public-site ]]; then
+      compose pull public-site
+    elif [[ "${REQUIRED_SCOPE}" == public-admin ]]; then
       compose pull public-site admin-app
     elif [[ "${REQUIRED_SCOPE}" == shop-seo ]]; then
       compose pull public-site shop caddy
@@ -274,7 +283,9 @@ else
   compose exec -T backend python -m app.core.migration_readiness
   if [[ -n "${admin_only_image}" ]]; then
     # Only Shop ingress changes require replacing Caddy's release mount.
-    if [[ "${REQUIRED_SCOPE}" == public-admin ]]; then
+    if [[ "${REQUIRED_SCOPE}" == public-site ]]; then
+      compose up -d --no-deps public-site
+    elif [[ "${REQUIRED_SCOPE}" == public-admin ]]; then
       compose up -d --no-deps public-site admin-app
     elif [[ "${REQUIRED_SCOPE}" == shop-seo ]]; then
       compose up -d --no-deps public-site shop caddy
