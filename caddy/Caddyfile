@@ -53,7 +53,7 @@ soulcuts.com.ua {
 	header /robots.txt >Cache-Control "no-store"
 	respond /support-widget 404
 	@shop_pages {
-		path /shop /shop/*
+		path /shop /shop/* /en/shop /en/shop/*
 		not path_regexp ^/shop/sitemap(?:-[a-z0-9]+)*\.xml$
 	}
 	header @shop_pages Cache-Control "no-store, private"
@@ -79,12 +79,14 @@ soulcuts.com.ua {
 	handle @shop_balance_entries {
 		import direct_api
 	}
-	@private_sitemap_manifest path_regexp private_sitemap_manifest (?i)^/[a-z0-9]+(-[a-z0-9]+)*/sitemap-manifest\.json/?$
+	@private_sitemap_manifest path_regexp private_sitemap_manifest (?i)^/(?:en/)?[a-z0-9]+(-[a-z0-9]+)*/sitemap-manifest\.json/?$
 	handle @private_sitemap_manifest {
 		respond 404
 	}
 	redir /shop /shop/ 308
-	handle /shop/* {
+	redir /en/shop /en/shop/ 308
+	@shop path /shop/* /en/shop/*
+	handle @shop {
 		reverse_proxy shop:3000 {
 			header_down Referrer-Policy "no-referrer"
 		}
@@ -92,7 +94,8 @@ soulcuts.com.ua {
 
 	redir /blog /blog/ 308
 
-	@blog path /blog/*
+	redir /en/blog /en/blog/ 308
+	@blog path /blog/* /en/blog/*
 	reverse_proxy @blog blog:3000 {
 		header_down Referrer-Policy "strict-origin-when-cross-origin"
 	}
