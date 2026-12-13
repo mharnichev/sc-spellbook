@@ -16,6 +16,8 @@ import time
 
 SOURCE = '0188_catalog_attributes'
 HEAD = '0189_pos_bound_expiry'
+REVIEWED_CLOSURES = (5, 6, 25, 26, 27)
+REVIEWED_HISTORY = '3d52a2224264778102862cec82f50298a8e2b24737fec161df540b38cd3f6d29'
 FLAG = 'MASTER_MONO_INVOICE_CREATE_ENABLED'
 REFUND_FLAG = 'SHOP_MONO_CHECKBOX_REFUNDS_ENABLED'
 CHECKOUT_FLAGS = ('SHOP_CHECKOUT_ENABLED', 'SHOP_CHECKOUT_PILOT_ENABLED')
@@ -129,8 +131,12 @@ def verify_drain(before, after):
     require(before['head'] in (SOURCE, HEAD) and after['head'] == before['head']
             and after['sessions'] == 0, 'Captured schema or writer session drain failed')
     for snapshot in (before, after):
-        require(snapshot['closures'] == 2 and snapshot['closure_orders'] == [5, 6]
-                and snapshot['conflicts'] == 0, 'Protected closure5/6 or quarantine baseline differs')
+        require(snapshot['closures'] == len(REVIEWED_CLOSURES)
+                and snapshot['closure_orders'] == list(REVIEWED_CLOSURES)
+                and snapshot['conflicts'] == 0, 'Reviewed closures or quarantine baseline differs')
+        require(snapshot['protected'].get('bound_history') == REVIEWED_HISTORY
+                and [row['id'] for row in snapshot['protected'].get('bound_stock') or []] == [23, 884],
+                'Reviewed POS history or stock coverage differs')
     for key in ('unresolved', 'requests', 'protected', 'compatibility', 'closure_orders', 'closures', 'conflicts'):
         require(before[key] == after[key], 'Dispatch or protected ledger changed during drain: ' + key)
 
@@ -161,6 +167,36 @@ ORDER_INTENT_FINGERPRINT_CTES = """order_intent_hashes AS MATERIALIZED (
        FILTER (WHERE order_id=8),''))) shop_order_8
  FROM order_intent_hashes
 )"""
+
+
+def bound_history_sql():
+    # Pin the audited POS records independently of the legacy 3-6 and Shop 8 snapshots.
+    tables = (
+        'orders', 'order_items', 'inventory_movements', 'pos_checkout_intents',
+        'master_mono_create_requests', 'master_mono_bindings', 'master_mono_observations',
+        'master_mono_expired_closures', 'master_mono_closed_conflicts', 'master_mono_webhook_signals',
+        'master_mono_candidate_conflicts', 'master_mono_candidate_expiries', 'master_mono_create_candidates',
+        'order_payments', 'master_mono_payments', 'master_mono_receipts', 'master_mono_artifacts',
+        'master_mono_refunds', 'order_handovers', 'order_shipments', 'fiscal_documents',
+        'qr_payment_attempts', 'mono_external_receipt_identities', 'master_reward_entries',
+        'shop_payment_intents', 'shop_fiscal_documents',
+    )
+    parts = []
+    for table in tables:
+        key = 'id' if table == 'orders' else 'order_id'
+        condition = f't.{key} IN (25,26,27)'
+        if table.startswith('master_mono_candidate') or table == 'master_mono_create_candidates':
+            condition = 't.request_id IN (7,8,9)'
+        if table == 'master_mono_expired_closures':
+            condition = 'TRUE'
+        if table == 'inventory_movements':
+            condition += ' OR t.order_item_id IN (SELECT id FROM public.order_items WHERE order_id IN (25,26,27))'
+        parts.append(f"SELECT '{table}' AS source, encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex') AS h "
+                     f"FROM public.{table} t WHERE {condition}")
+    parts.append("SELECT 'order_intents', row_hash FROM order_intent_hashes WHERE order_id IN (25,26,27)")
+    return ("(SELECT encode(sha256(convert_to(string_agg(source || ':' || h, ',' "
+            "ORDER BY source COLLATE \"C\", h COLLATE \"C\"),'UTF8')),'hex') FROM ("
+            + " UNION ALL ".join(parts) + ") AS history)")
 
 
 def snapshot_sql(lease=None):
@@ -202,6 +238,10 @@ WHERE a.pid={pid} AND a.pid<>pg_backend_pid()
         )
 
     fields.extend(fingerprint(table, f't.{key} IN (3,4,5,6)') for table, key in groups)
+    fields.append("'bound_history'," + bound_history_sql())
+    fields.append("'bound_stock', (SELECT json_agg(t ORDER BY id) FROM "
+                  "(SELECT id,stock_quantity,reserved_quantity FROM public.products "
+                  "WHERE id IN (23,884)) t)")
     fields.append("'stock',(SELECT json_agg(t ORDER BY id) FROM (SELECT id,stock_quantity,reserved_quantity FROM products WHERE id IN (248,277)) t)")
     order8 = [fingerprint('orders', 't.id = 8')]
     for table in (
@@ -220,7 +260,11 @@ WHERE a.pid={pid} AND a.pid<>pg_backend_pid()
         'jsonb_build_array(t.id,t.stock_quantity,t.reserved_quantity)',
     ))
     fields.append("'shop_order_8',json_build_object(" + ','.join(order8) + ')')
-    return "BEGIN READ ONLY; SET LOCAL statement_timeout='8s';\nWITH " + ORDER_INTENT_FINGERPRINT_CTES + ", verified_lease AS MATERIALIZED (" + verified_lease + ")\n" + """SELECT json_build_object(
+    # Allow parallel scans for the full intent ledger within the original time budget.
+    setup = ("BEGIN READ ONLY; SET LOCAL statement_timeout='8s'; "
+             "SET LOCAL parallel_setup_cost=0; SET LOCAL parallel_tuple_cost=0; "
+             "SET LOCAL min_parallel_table_scan_size=0;\n")
+    return setup + "WITH " + ORDER_INTENT_FINGERPRINT_CTES + ", verified_lease AS MATERIALIZED (" + verified_lease + ")\n" + """SELECT json_build_object(
  'head',(SELECT version_num FROM alembic_version), 'watermark',clock_timestamp(),
  'lease_verified',EXISTS(SELECT FROM verified_lease),
  'sessions',(SELECT count(*) FROM pg_stat_activity a WHERE datname=current_database()

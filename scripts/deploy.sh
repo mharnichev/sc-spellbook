@@ -223,6 +223,10 @@ if sys.argv[1] == "0188_catalog_attributes":
             raise RuntimeError("Required extension is unavailable to the migration role")
     except Exception:
         raise SystemExit("Backend release preflight failed: the migration role cannot use pg_trgm; no writers stopped") from None' "${target_schema}"
+if [[ "${REQUIRED_SCOPE}" == backend-only ]]; then
+  # This runtime-only scope cannot advance a database from an earlier revision.
+  source_schema="${target_schema}"
+fi
 source_matches="$(compose exec -T postgres sh -ec '
   export PGOPTIONS="-c default_transaction_read_only=on -c statement_timeout=5000 -c lock_timeout=1000"
   exec psql -XqAt -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"
@@ -249,7 +253,11 @@ python3 "${CUTOVER}" pause --release "${ROOT_DIR}"
 bash "${ROOT_DIR}/scripts/backup-db.sh"
 bash "${ROOT_DIR}/scripts/backup-files.sh"
 python3 "${ROOT_DIR}/scripts/backup-manifest.py" "${BACKUP_DIR}"
-compose --profile release run --rm --no-deps migrate
+if [[ "${REQUIRED_SCOPE}" == backend-only ]]; then
+  compose --profile release run --rm --no-deps -e 'PGOPTIONS=-c default_transaction_read_only=on' migrate
+else
+  compose --profile release run --rm --no-deps migrate
+fi
 compose --profile release run --rm --no-deps --entrypoint python migrate -m app.core.migration_readiness
 if [[ "${REQUIRED_SCOPE}" == backend-only ]]; then
   compose up -d --no-deps backend booking-sms-reminders
