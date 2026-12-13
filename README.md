@@ -407,10 +407,10 @@ All frontend apps should use:
 NUXT_PUBLIC_API_BASE=https://api.soulcuts.com.ua/api/v1
 ```
 
-The blog app must also be built with:
+All three public Nuxt apps share the origin root. Keep `NUXT_APP_BASE_URL=/` at build time and runtime. The routes use `/`, `/blog/` and `/shop/` for Ukrainian, and `/en/`, `/en/blog/` and `/en/shop/` for English. Caddy forwards the full path, including the language. Release the matching images and Caddy routes together. Keep the blog's public URL scoped to its section.
 
 ```env
-NUXT_APP_BASE_URL=/blog/
+NUXT_APP_BASE_URL=/
 NUXT_PUBLIC_BLOG_SITE_URL=https://soulcuts.com.ua/blog
 ```
 
@@ -513,7 +513,7 @@ Shop uses dedicated canonical pages for brands, selected filter combinations and
 
 At launch, verify Cloudflare allows verified Googlebot, Bingbot, OAI-SearchBot, Claude-SearchBot and PerplexityBot to access public pages and sitemaps. Review WAF challenges and bot policies separately from the origin robots.txt. Restrict any rule to verified crawler identities and the public paths they need. Check the same SSR HTML, canonical URL and status as for anonymous visitors.
 
-Build and verify the corresponding Nuxt apps before shipping new sitemap registrations. Use the blog's production base URL (`NUXT_APP_BASE_URL=/blog/`, `NUXT_PUBLIC_BLOG_SITE_URL=https://soulcuts.com.ua/blog`) and verify each URL listed by the root index against the canonical host.
+Build and verify the corresponding Nuxt apps before shipping new sitemap registrations. Use the blog's production base URL (`NUXT_APP_BASE_URL=/`, `NUXT_PUBLIC_BLOG_SITE_URL=https://soulcuts.com.ua/blog`) and verify each URL listed by the root index against the canonical host.
 
 Each public-site process shares concurrent sitemap refreshes. The root index caches successful XML for one minute and can serve its last successful snapshot for up to one hour. Each section manifest has a six-second timeout. The barbershop leaf refreshes successful XML every 60 seconds. Fresh responses use `Cache-Control: public, max-age=<remaining>, must-revalidate`; after an upstream failure it can serve the last successful snapshot for at most 24 hours, with `Cache-Control: no-store`. Public API calls time out after five seconds. Snapshots are kept in process memory. If no usable snapshot exists or the last one exceeds the 24-hour limit, the response is HTTP 502. Check `X-Sitemap-Freshness` on both endpoints. The barbershop leaf also reports `X-Sitemap-Age-Seconds` and `X-Sitemap-Last-Success`. Odesa and other published location URLs are read from the database-backed sitemap feed; each listed `<lastmod>` comes from its record's editorial revision. Unpublished records leave the sitemap, changing the XML ETag; refresh time does not set `lastmod`.
 

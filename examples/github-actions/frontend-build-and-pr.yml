@@ -38,7 +38,7 @@ jobs:
       - name: Build Nuxt apps
         run: |
           pnpm --filter @apps/barbershop build
-          NUXT_APP_BASE_URL=/blog/ NUXT_PUBLIC_BLOG_SITE_URL=https://soulcuts.com.ua/blog pnpm --filter @apps/blog build
+          NUXT_APP_BASE_URL=/ NUXT_PUBLIC_BLOG_SITE_URL=https://soulcuts.com.ua/blog pnpm --filter @apps/blog build
           pnpm --filter @apps/backoffice build
 
       - name: Set image tags
@@ -80,7 +80,7 @@ jobs:
             ${{ env.BLOG_IMAGE }}
             ghcr.io/${{ github.repository }}/blog:main
           build-args: |
-            NUXT_APP_BASE_URL=/blog/
+            NUXT_APP_BASE_URL=/
             NUXT_PUBLIC_BLOG_SITE_URL=https://soulcuts.com.ua/blog
           cache-from: type=gha,scope=blog
           cache-to: type=gha,mode=max,scope=blog

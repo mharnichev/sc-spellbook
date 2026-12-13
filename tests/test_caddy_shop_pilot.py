@@ -61,7 +61,8 @@ class CaddyPilotTests(unittest.TestCase):
         return subprocess.run(command + ['http://127.0.0.1:18080' + path], capture_output=True, text=True, check=check)
 
     def test_shop_and_blog_prefixes_not_stripped(self):
-        for path, upstream in [('/shop/', 'shop'), ('/shop/_nuxt/app.js', 'shop'),
+        for path, upstream in [('/en/shop/', 'shop'), ('/en/blog/posts/story', 'blog'),
+                               ('/shop/', 'shop'), ('/shop/_nuxt/app.js', 'shop'),
                                ('/shop/sitemap.xml', 'shop'), ('/blog/story?x=1', 'blog'), ('/services', 'public-site')]:
             with self.subTest(path=path):
                 result = self.request(path)
@@ -73,7 +74,8 @@ class CaddyPilotTests(unittest.TestCase):
                     self.assertIn('Cache-Control: no-store, private', result.stderr)
 
     def test_section_sitemap_manifests_are_private_before_section_proxies(self):
-        for path in ('/blog/sitemap-manifest.json', '/blog/sitemap-manifest.json/',
+        for path in ('/en/blog/sitemap-manifest.json', '/en/shop/sitemap-manifest.json',
+                     '/blog/sitemap-manifest.json', '/blog/sitemap-manifest.json/',
                      '/shop/sitemap-manifest.json?source=public', '/local-services/sitemap-manifest.json',
                      '/BLOG/sitemap-manifest.json'):
             with self.subTest(path=path):

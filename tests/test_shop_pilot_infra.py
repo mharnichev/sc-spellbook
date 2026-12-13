@@ -149,7 +149,7 @@ class ComposeTests(unittest.TestCase):
     def test_blog_canonical_url_uses_the_actual_nuxt_runtime_key(self):
         services = self.config['services']
         blog = services['blog']['environment']
-        self.assertEqual(blog['NUXT_APP_BASE_URL'], '/blog/')
+        self.assertEqual(blog['NUXT_APP_BASE_URL'], '/')
         self.assertEqual(blog['NUXT_PUBLIC_BLOG_SITE_URL'], 'https://soulcuts.com.ua/blog')
         self.assertEqual(blog['NUXT_PUBLIC_SITE_URL'], 'https://soulcuts.com.ua/blog')
         self.assertNotEqual(services['public-site']['environment'].get('NUXT_PUBLIC_SITE_URL'),
@@ -271,7 +271,7 @@ class ComposeTests(unittest.TestCase):
         shop = self.config['services']['shop']['environment']
         self.assertEqual(shop['NUXT_PUBLIC_API_BASE'], '/api/v1')
         self.assertEqual(shop['NUXT_API_BASE'], 'http://backend:8000/api/v1')
-        self.assertEqual(shop['NUXT_APP_BASE_URL'], '/shop/')
+        self.assertEqual(shop['NUXT_APP_BASE_URL'], '/')
         self.assertEqual(shop['NUXT_PUBLIC_DOBRODESK_ENABLED'], 'false')
 
 
