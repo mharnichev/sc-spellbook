@@ -1,0 +1,368 @@
+{
+  "uid": "soulcuts-api",
+  "title": "Soul Cuts · API",
+  "schemaVersion": 39,
+  "refresh": "30s",
+  "time": {
+    "from": "now-6h",
+    "to": "now"
+  },
+  "annotations": {
+    "list": [
+      {
+        "name": "Releases",
+        "datasource": {
+          "type": "grafana",
+          "uid": "-- Grafana --"
+        },
+        "enable": true,
+        "target": {
+          "type": "tags",
+          "tags": [
+            "release"
+          ],
+          "limit": 100
+        }
+      }
+    ]
+  },
+  "panels": [
+    {
+      "title": "API response time",
+      "id": 1,
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "soulcuts-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5,sum by(le)(rate(soulcuts_http_request_duration_seconds_bucket{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\"}[5m])))",
+          "legendFormat": "P50",
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95,sum by(le)(rate(soulcuts_http_request_duration_seconds_bucket{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\"}[5m])))",
+          "legendFormat": "P95",
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        },
+        {
+          "refId": "C",
+          "expr": "histogram_quantile(0.99,sum by(le)(rate(soulcuts_http_request_duration_seconds_bucket{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\"}[5m])))",
+          "legendFormat": "P99",
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "title": "SQL cursor by pool and outcome",
+      "id": 2,
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "soulcuts-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "histogram_quantile(0.5,sum by(le,pool,outcome)(rate(soulcuts_db_query_duration_seconds_bucket{job=\"soulcuts-host\"}[5m])))",
+          "legendFormat": "P50 {{pool}} {{outcome}}",
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "histogram_quantile(0.95,sum by(le,pool,outcome)(rate(soulcuts_db_query_duration_seconds_bucket{job=\"soulcuts-host\"}[5m])))",
+          "legendFormat": "P95 {{pool}} {{outcome}}",
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        },
+        {
+          "refId": "C",
+          "expr": "histogram_quantile(0.99,sum by(le,pool,outcome)(rate(soulcuts_db_query_duration_seconds_bucket{job=\"soulcuts-host\"}[5m])))",
+          "legendFormat": "P99 {{pool}} {{outcome}}",
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "title": "Requests",
+      "id": 3,
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "soulcuts-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 9,
+        "w": 12,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "reqps"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\"}[5m]))",
+          "legendFormat": "RPS",
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "title": "Errors and incomplete",
+      "id": 4,
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "soulcuts-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 9,
+        "w": 12,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "percent"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "100 * (sum(rate(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\",status_class=\"4xx\"}[5m])) or vector(0)) / (sum(rate(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\"}[5m])) > 0)",
+          "legendFormat": "4xx",
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "100 * (sum(rate(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\",status_class=\"5xx\"}[5m])) or vector(0)) / (sum(rate(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\"}[5m])) > 0)",
+          "legendFormat": "5xx",
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        },
+        {
+          "refId": "C",
+          "expr": "100 * (sum(rate(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\",status_class=\"incomplete\"}[5m])) or vector(0)) / (sum(rate(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\"}[5m])) > 0)",
+          "legendFormat": "incomplete",
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "title": "API checked-out connections",
+      "id": 5,
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "soulcuts-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 18,
+        "w": 12,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by(pool)(soulcuts_db_connections_checked_out{job=\"soulcuts-host\"})",
+          "legendFormat": "{{pool}}",
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        }
+      ]
+    },
+    {
+      "title": "Scrape health",
+      "id": 6,
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "soulcuts-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 18,
+        "w": 12,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "soulcuts_api_probe_success{job=\"soulcuts-host\"}",
+          "legendFormat": "up",
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        },
+        {
+          "refId": "B",
+          "expr": "soulcuts_api_probe_samples{job=\"soulcuts-host\"} / 4000",
+          "legendFormat": "sample budget fraction",
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        },
+        {
+          "refId": "C",
+          "expr": "(time() - soulcuts_api_probe_timestamp_seconds{job=\"soulcuts-host\"}) > bool 90",
+          "legendFormat": "stale >90s",
+          "range": true,
+          "instant": false
+        }
+      ]
+    },
+    {
+      "title": "Slowest endpoints · 15m · ≥20 requests",
+      "id": 7,
+      "type": "table",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "soulcuts-prometheus"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 27,
+        "w": 12,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "topk(10,histogram_quantile(0.95,sum by(le,route,method)(rate(soulcuts_http_request_duration_seconds_bucket{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\",route!=\"unmatched\"}[15m]))) and on(route,method) (sum by(route,method)(increase(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\",route!=\"unmatched\"}[15m])) >= 20))",
+          "legendFormat": "P95",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        },
+        {
+          "refId": "B",
+          "expr": "sum by(route,method)(increase(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\",route!=\"unmatched\"}[15m])) and on(route,method) topk(10,histogram_quantile(0.95,sum by(le,route,method)(rate(soulcuts_http_request_duration_seconds_bucket{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\",route!=\"unmatched\"}[15m]))) and on(route,method) (sum by(route,method)(increase(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\",route!=\"unmatched\"}[15m])) >= 20))",
+          "legendFormat": "Requests",
+          "instant": true,
+          "range": false,
+          "format": "table"
+        }
+      ],
+      "transformations": [
+        {
+          "id": "merge",
+          "options": {}
+        },
+        {
+          "id": "organize",
+          "options": {
+            "excludeByName": {
+              "Time": true
+            },
+            "renameByName": {
+              "Value #A": "P95 (s)",
+              "Value #B": "Requests"
+            }
+          }
+        }
+      ]
+    },
+    {
+      "title": "SQL queries",
+      "id": 8,
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "soulcuts-prometheus"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 27,
+        "w": 12,
+        "h": 9
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "ops"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by(pool,outcome)(rate(soulcuts_db_query_duration_seconds_count{job=\"soulcuts-host\"}[5m]))",
+          "legendFormat": "{{pool}} {{outcome}}",
+          "instant": false,
+          "range": true,
+          "format": "time_series"
+        }
+      ]
+    }
+  ]
+}

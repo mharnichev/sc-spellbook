@@ -47,6 +47,9 @@ jobs:
           . monitoring/images.env
           set +a
           docker pull "$PROMETHEUS_IMAGE"
+          python3 -m pip install --no-deps --target "$RUNNER_TEMP/probe" prometheus-client==0.23.1
+          PYTHONPATH="$RUNNER_TEMP/probe" python3 -B monitoring/api_check.py
+          docker run --rm --network none -v "$PWD/monitoring:/checks:ro" --entrypoint /bin/promtool "$PROMETHEUS_IMAGE" test rules /checks/api-tests.json
           docker pull "$LOKI_IMAGE"
           docker pull "$ALLOY_IMAGE"
           docker run --rm --network none --read-only --tmpfs /tmp:rw,size=16m \
