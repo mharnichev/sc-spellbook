@@ -860,7 +860,8 @@ sys.modules['alembic.script'].ScriptDirectory = types.SimpleNamespace(
         self.assertEqual([c[c.index('up'):] for c in calls if 'up' in c],
                          [['up', '-d', '--no-deps', 'backend', 'booking-sms-reminders']])
         self.assertTrue(any(any('pg_dump' in arg for arg in c) for c in calls))
-        self.assertTrue(any(c[-1] == 'migrate' for c in calls))
+        self.assertEqual([c[c.index('run'):] for c in calls if 'run' in c and c[-1] == 'migrate'],
+                         [['run', '--rm', '--no-deps', '-e', 'PGOPTIONS=-c default_transaction_read_only=on', 'migrate']])
         self.assertFalse((self.path / 'backend-recovery-required').exists())
 
     def test_backend_only_rejects_admin_change(self):
