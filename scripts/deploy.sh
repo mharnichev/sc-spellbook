@@ -78,6 +78,9 @@ if [[ -f "${ROOT_DIR}/versions/deploy.scope" ]]; then
   case "${REQUIRED_SCOPE}" in
     admin-app)
       admin_only_image="$(python3 "${ROOT_DIR}/scripts/admin-only-release.py" "${PREVIOUS_RELEASE}" "${ROOT_DIR}" --allow-unchanged)" ;;
+    backend-only)
+      [[ "${BACKEND_CHANGED}" == true ]] || exit 1
+      admin_only_image="$(python3 "${ROOT_DIR}/scripts/admin-only-release.py" "${PREVIOUS_RELEASE}" "${ROOT_DIR}" --backend-only)" ;;
     backend-admin)
       admin_only_image="$(python3 "${ROOT_DIR}/scripts/admin-only-release.py" "${PREVIOUS_RELEASE}" "${ROOT_DIR}" --backend-admin)" ;;
     backend-admin-shop)
@@ -158,7 +161,9 @@ python3 "${ROOT_DIR}/scripts/verify-deployed-images.py" --pins-only
 python3 "${ROOT_DIR}/scripts/check-ingress-network.py" "${PROJECT_NAME}_api_ingress"
 export APP_DIR COMPOSE_PROJECT_NAME="${PROJECT_NAME}"
 if [[ "${BACKEND_CHANGED}" == true ]]; then
-if [[ "${REQUIRED_SCOPE}" == backend-admin ]]; then
+if [[ "${REQUIRED_SCOPE}" == backend-only ]]; then
+  compose --profile release pull backend booking-sms-reminders migrate
+elif [[ "${REQUIRED_SCOPE}" == backend-admin ]]; then
   compose --profile release pull backend booking-sms-reminders migrate admin-app
 elif [[ "${REQUIRED_SCOPE}" == backend-admin-shop ]]; then
   compose --profile release pull backend booking-sms-reminders migrate admin-app shop
@@ -246,7 +251,9 @@ bash "${ROOT_DIR}/scripts/backup-files.sh"
 python3 "${ROOT_DIR}/scripts/backup-manifest.py" "${BACKUP_DIR}"
 compose --profile release run --rm --no-deps migrate
 compose --profile release run --rm --no-deps --entrypoint python migrate -m app.core.migration_readiness
-if [[ "${REQUIRED_SCOPE}" == backend-admin ]]; then
+if [[ "${REQUIRED_SCOPE}" == backend-only ]]; then
+  compose up -d --no-deps backend booking-sms-reminders
+elif [[ "${REQUIRED_SCOPE}" == backend-admin ]]; then
   compose up -d --no-deps backend booking-sms-reminders admin-app
 elif [[ "${REQUIRED_SCOPE}" == backend-admin-shop ]]; then
   compose up -d --no-deps backend booking-sms-reminders admin-app shop
