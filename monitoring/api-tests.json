@@ -1,0 +1,206 @@
+{
+  "fuzzy_compare": true,
+  "evaluation_interval": "30s",
+  "tests": [
+    {
+      "interval": "30s",
+      "input_series": [],
+      "promql_expr_test": [
+        {
+          "expr": "histogram_quantile(0.5,sum by(le)(rate(soulcuts_http_request_duration_seconds_bucket{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\"}[5m])))",
+          "eval_time": "15m",
+          "exp_samples": []
+        },
+        {
+          "expr": "histogram_quantile(0.95,sum by(le)(rate(soulcuts_http_request_duration_seconds_bucket{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\"}[5m])))",
+          "eval_time": "15m",
+          "exp_samples": []
+        },
+        {
+          "expr": "histogram_quantile(0.99,sum by(le)(rate(soulcuts_http_request_duration_seconds_bucket{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\"}[5m])))",
+          "eval_time": "15m",
+          "exp_samples": []
+        },
+        {
+          "expr": "histogram_quantile(0.5,sum by(le,pool,outcome)(rate(soulcuts_db_query_duration_seconds_bucket{job=\"soulcuts-host\"}[5m])))",
+          "eval_time": "15m",
+          "exp_samples": []
+        },
+        {
+          "expr": "histogram_quantile(0.95,sum by(le,pool,outcome)(rate(soulcuts_db_query_duration_seconds_bucket{job=\"soulcuts-host\"}[5m])))",
+          "eval_time": "15m",
+          "exp_samples": []
+        },
+        {
+          "expr": "histogram_quantile(0.99,sum by(le,pool,outcome)(rate(soulcuts_db_query_duration_seconds_bucket{job=\"soulcuts-host\"}[5m])))",
+          "eval_time": "15m",
+          "exp_samples": []
+        },
+        {
+          "expr": "sum(rate(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\"}[5m]))",
+          "eval_time": "15m",
+          "exp_samples": []
+        },
+        {
+          "expr": "100 * (sum(rate(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\",status_class=\"4xx\"}[5m])) or vector(0)) / (sum(rate(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\"}[5m])) > 0)",
+          "eval_time": "15m",
+          "exp_samples": []
+        },
+        {
+          "expr": "100 * (sum(rate(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\",status_class=\"5xx\"}[5m])) or vector(0)) / (sum(rate(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\"}[5m])) > 0)",
+          "eval_time": "15m",
+          "exp_samples": []
+        },
+        {
+          "expr": "100 * (sum(rate(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\",status_class=\"incomplete\"}[5m])) or vector(0)) / (sum(rate(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\"}[5m])) > 0)",
+          "eval_time": "15m",
+          "exp_samples": []
+        },
+        {
+          "expr": "sum by(pool)(soulcuts_db_connections_checked_out{job=\"soulcuts-host\"})",
+          "eval_time": "15m",
+          "exp_samples": []
+        },
+        {
+          "expr": "soulcuts_api_probe_success{job=\"soulcuts-host\"}",
+          "eval_time": "15m",
+          "exp_samples": []
+        },
+        {
+          "expr": "soulcuts_api_probe_samples{job=\"soulcuts-host\"} / 4000",
+          "eval_time": "15m",
+          "exp_samples": []
+        },
+        {
+          "expr": "topk(10,histogram_quantile(0.95,sum by(le,route,method)(rate(soulcuts_http_request_duration_seconds_bucket{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\",route!=\"unmatched\"}[15m]))) and on(route,method) (sum by(route,method)(increase(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\",route!=\"unmatched\"}[15m])) >= 20))",
+          "eval_time": "15m",
+          "exp_samples": []
+        },
+        {
+          "expr": "sum by(route,method)(increase(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\",route!=\"unmatched\"}[15m])) and on(route,method) topk(10,histogram_quantile(0.95,sum by(le,route,method)(rate(soulcuts_http_request_duration_seconds_bucket{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\",route!=\"unmatched\"}[15m]))) and on(route,method) (sum by(route,method)(increase(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\",route!=\"unmatched\"}[15m])) >= 20))",
+          "eval_time": "15m",
+          "exp_samples": []
+        },
+        {
+          "expr": "sum by(pool,outcome)(rate(soulcuts_db_query_duration_seconds_count{job=\"soulcuts-host\"}[5m]))",
+          "eval_time": "15m",
+          "exp_samples": []
+        },
+        {
+          "expr": "(time() - soulcuts_api_probe_timestamp_seconds{job=\"soulcuts-host\"}) > bool 90",
+          "eval_time": "15m",
+          "exp_samples": []
+        }
+      ]
+    },
+    {
+      "interval": "30s",
+      "input_series": [
+        {
+          "series": "soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route=\"/products/{id}\",method=\"GET\",status_class=\"2xx\"}",
+          "values": "0+30x30"
+        },
+        {
+          "series": "soulcuts_http_request_duration_seconds_bucket{job=\"soulcuts-host\",route=\"/products/{id}\",method=\"GET\",status_class=\"2xx\",le=\"1\"}",
+          "values": "0+30x30"
+        },
+        {
+          "series": "soulcuts_http_request_duration_seconds_bucket{job=\"soulcuts-host\",route=\"/products/{id}\",method=\"GET\",status_class=\"2xx\",le=\"+Inf\"}",
+          "values": "0+30x30"
+        },
+        {
+          "series": "soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route=\"/health\",method=\"GET\",status_class=\"2xx\"}",
+          "values": "0+30x30"
+        }
+      ],
+      "promql_expr_test": [
+        {
+          "expr": "sum(rate(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\"}[5m]))",
+          "eval_time": "15m",
+          "exp_samples": [
+            {
+              "labels": "{}",
+              "value": 1
+            }
+          ]
+        },
+        {
+          "expr": "100 * (sum(rate(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\",status_class=\"4xx\"}[5m])) or vector(0)) / (sum(rate(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\"}[5m])) > 0)",
+          "eval_time": "15m",
+          "exp_samples": [
+            {
+              "labels": "{}",
+              "value": 0
+            }
+          ]
+        },
+        {
+          "expr": "100 * (sum(rate(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\",status_class=\"5xx\"}[5m])) or vector(0)) / (sum(rate(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\"}[5m])) > 0)",
+          "eval_time": "15m",
+          "exp_samples": [
+            {
+              "labels": "{}",
+              "value": 0
+            }
+          ]
+        },
+        {
+          "expr": "100 * (sum(rate(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\",status_class=\"incomplete\"}[5m])) or vector(0)) / (sum(rate(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\"}[5m])) > 0)",
+          "eval_time": "15m",
+          "exp_samples": [
+            {
+              "labels": "{}",
+              "value": 0
+            }
+          ]
+        },
+        {
+          "expr": "topk(10,histogram_quantile(0.95,sum by(le,route,method)(rate(soulcuts_http_request_duration_seconds_bucket{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\",route!=\"unmatched\"}[15m]))) and on(route,method) (sum by(route,method)(increase(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\",route!=\"unmatched\"}[15m])) >= 20))",
+          "eval_time": "15m",
+          "exp_samples": [
+            {
+              "labels": "{route=\"/products/{id}\",method=\"GET\"}",
+              "value": 0.95
+            }
+          ]
+        },
+        {
+          "expr": "sum by(route,method)(increase(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\",route!=\"unmatched\"}[15m])) and on(route,method) topk(10,histogram_quantile(0.95,sum by(le,route,method)(rate(soulcuts_http_request_duration_seconds_bucket{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\",route!=\"unmatched\"}[15m]))) and on(route,method) (sum by(route,method)(increase(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\",route!=\"unmatched\"}[15m])) >= 20))",
+          "eval_time": "15m",
+          "exp_samples": [
+            {
+              "labels": "{route=\"/products/{id}\",method=\"GET\"}",
+              "value": 900
+            }
+          ]
+        }
+      ]
+    },
+    {
+      "interval": "30s",
+      "input_series": [
+        {
+          "series": "soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route=\"/products/{id}\",method=\"GET\",status_class=\"2xx\"}",
+          "values": "0+0x30"
+        }
+      ],
+      "promql_expr_test": [
+        {
+          "expr": "100 * (sum(rate(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\",status_class=\"4xx\"}[5m])) or vector(0)) / (sum(rate(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\"}[5m])) > 0)",
+          "eval_time": "15m",
+          "exp_samples": []
+        },
+        {
+          "expr": "100 * (sum(rate(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\",status_class=\"5xx\"}[5m])) or vector(0)) / (sum(rate(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\"}[5m])) > 0)",
+          "eval_time": "15m",
+          "exp_samples": []
+        },
+        {
+          "expr": "100 * (sum(rate(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\",status_class=\"incomplete\"}[5m])) or vector(0)) / (sum(rate(soulcuts_http_request_duration_seconds_count{job=\"soulcuts-host\",route!~\"(.*/)?(health|healthz|ready|live)/?\"}[5m])) > 0)",
+          "eval_time": "15m",
+          "exp_samples": []
+        }
+      ]
+    }
+  ]
+}
