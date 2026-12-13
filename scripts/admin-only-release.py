@@ -24,18 +24,25 @@ SHOP_PAYMENT_CSP = (
 
 def admin_image(previous, current, *, allow_unchanged=False, backend_admin=False, backend_shop=False,
                 backend_admin_shop=False, admin_shop=False, select_shop=False, shop_ingress=False,
-                select_caddy=False, public_admin=False, select_public=False, shop_seo=False):
+                select_caddy=False, public_admin=False, select_public=False, shop_seo=False, backend_only=False):
     try:
         old = images.pins(previous / 'versions/production.env')
         new = images.pins(current / 'versions/production.env')
         changed = {key for key in new if new[key] != old[key]}
-        if sum((backend_admin, backend_shop, backend_admin_shop, admin_shop, shop_ingress, public_admin, shop_seo)) > 1 or sum((select_shop, select_caddy, select_public)) > 1:
+        if sum((backend_only, backend_admin, backend_shop, backend_admin_shop, admin_shop, shop_ingress, public_admin, shop_seo)) > 1 or sum((select_shop, select_caddy, select_public)) > 1:
             return ''
         if (select_shop and not (admin_shop or backend_shop or backend_admin_shop or shop_ingress or shop_seo)
                 or select_caddy and not (shop_ingress or shop_seo)
                 or select_public and not (public_admin or shop_seo)):
             return ''
-        if shop_seo:
+        if backend_only:
+            def unrelated(root):
+                return [line for line in (root / 'versions/production.env').read_bytes().splitlines()
+                        if not line.startswith(b'BACKEND_IMAGE=') and not re.fullmatch(rb'# BE source: [0-9a-f]{40}', line)]
+
+            if changed != {'BACKEND_IMAGE'} or unrelated(previous) != unrelated(current):
+                return ''
+        elif shop_seo:
             if changed not in (set(), {'SHOP_IMAGE', 'PUBLIC_SITE_IMAGE'}):
                 return ''
             if not re.fullmatch(r'[^@\s]+@sha256:[0-9a-f]{64}', new['PUBLIC_SITE_IMAGE']):
@@ -102,6 +109,7 @@ if __name__ == '__main__':
     print(admin_image(Path(sys.argv[1]), Path(sys.argv[2]),
                       allow_unchanged='--allow-unchanged' in sys.argv[3:],
                       backend_admin='--backend-admin' in sys.argv[3:],
+                      backend_only='--backend-only' in sys.argv[3:],
                       backend_shop='--backend-shop' in sys.argv[3:],
                       backend_admin_shop='--backend-admin-shop' in sys.argv[3:],
                       admin_shop='--admin-shop' in sys.argv[3:],

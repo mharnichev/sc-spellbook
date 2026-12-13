@@ -843,6 +843,32 @@ sys.modules['alembic.script'].ScriptDirectory = types.SimpleNamespace(
                 self.assertEqual((case.path / 'current').resolve(), case.previous)
                 self.assertFalse(any('run' in c or 'stop' in c for c in case.operations()))
 
+    def test_backend_only_keeps_backup_without_touching_frontends(self):
+        self.prepare_backend_admin()
+        for root, sha in ((self.previous, 'a'), (self.release_root, 'b')):
+            pins = root / 'versions/production.env'
+            pins.write_text('# BE source: ' + sha * 40 + '\n' + pins.read_text())
+        (self.release_root / 'versions/deploy.scope').write_text('backend-only\n')
+        path = self.previous / 'versions/production.env'
+        path.write_text(path.read_text().replace('admin_app_image@sha256:' + '6' * 64,
+                                                'admin_app_image@sha256:' + '3' * 64))
+        result = self.run_script('deploy.sh')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        calls = self.operations()
+        self.assertEqual([c[c.index('pull'):] for c in calls if 'pull' in c],
+                         [['pull', 'backend', 'booking-sms-reminders', 'migrate']])
+        self.assertEqual([c[c.index('up'):] for c in calls if 'up' in c],
+                         [['up', '-d', '--no-deps', 'backend', 'booking-sms-reminders']])
+        self.assertTrue(any(any('pg_dump' in arg for arg in c) for c in calls))
+        self.assertTrue(any(c[-1] == 'migrate' for c in calls))
+        self.assertFalse((self.path / 'backend-recovery-required').exists())
+
+    def test_backend_only_rejects_admin_change(self):
+        self.prepare_backend_admin()
+        (self.release_root / 'versions/deploy.scope').write_text('backend-only\n')
+        self.assertNotEqual(self.run_script('deploy.sh').returncode, 0)
+        self.assertFalse(self.calls.exists())
+
     def test_backend_admin_keeps_backup_migration_and_acceptance_gates_scoped(self):
         self.prepare_backend_admin()
         result = self.run_script('deploy.sh')
