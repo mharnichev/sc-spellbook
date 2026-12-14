@@ -23,10 +23,28 @@ class CaddyPilotTests(unittest.TestCase):
             port = 18081 + index
             source = source.replace(upstream, f'127.0.0.1:{port}')
             label = upstream.split(':')[0]
-            missing = '\n respond /media/products/missing.webp "missing" 404' if label == 'api-ingress-backend' else ''
-            if label == 'shop':
-                missing += '\n header /shop/favorites X-Robots-Tag "noindex, nofollow"'
-            source += f'\nhttp://:{port} {{{missing}\n header X-Fixture-Upstream "{label}"\n respond "{label}|{{http.request.uri}}|{{http.request.header.Authorization}}|{{http.request.header.X-Forwarded-For}}"\n}}\n'
+            fixture = ''
+            if label == 'api-ingress-backend':
+                fixture = """
+ header /api/v1/public/products/catalog Cache-Control "public, max-age=60"
+ respond /media/products/missing.webp "missing" 404"""
+            elif label == 'shop':
+                fixture = f"""
+ header /shop/favorites X-Robots-Tag "noindex, nofollow"
+ header /shop/contacts Cache-Control "public, no-cache"
+ header /shop/contacts Referrer-Policy "same-origin"
+ header /shop/products/fixture Cache-Control "private, no-store, no-transform"
+ header /shop/_nuxt/app.js Cache-Control "public, max-age=31536000, immutable"
+ respond /shop/contacts "{'x' * 1024}"
+"""
+            source += f"""
+http://:{port} {{
+ header X-Fixture-Upstream "{label}"
+ header X-Fixture-Encoding "received={{http.request.header.Accept-Encoding}}"
+ {fixture}
+ respond "{label}|{{http.request.uri}}|{{http.request.header.Authorization}}|{{http.request.header.X-Forwarded-For}}"
+}}
+"""
         path = Path(cls.temp.name) / 'Caddyfile'
         path.write_text(source)
         caddy_image = os.environ.get(
@@ -67,11 +85,37 @@ class CaddyPilotTests(unittest.TestCase):
             with self.subTest(path=path):
                 result = self.request(path)
                 self.assertTrue(result.stdout.startswith(f'{upstream}|{path}|'), result.stdout)
-                if path == '/shop/sitemap.xml':
-                    self.assertNotIn('Cache-Control: no-store, private', result.stderr)
-                elif path.startswith('/shop/'):
-                    self.assertNotIn('x-robots-tag:', result.stderr.lower())
-                    self.assertIn('Cache-Control: no-store, private', result.stderr)
+                self.assertNotIn('x-robots-tag:', result.stderr.lower())
+                if path != '/shop/_nuxt/app.js':
+                    self.assertNotIn('Cache-Control:', result.stderr)
+
+    def test_public_responses_preserve_origin_headers_and_encoding(self):
+        for encoding in ('', 'gzip', 'br, gzip', 'zstd'):
+            with self.subTest(encoding=encoding):
+                headers = ['Accept-Encoding: ' + encoding] if encoding else []
+                result = self.request('/shop/contacts', headers=headers)
+                self.assertEqual(result.stdout, 'x' * 1024)
+                self.assertIn('X-Fixture-Encoding: received=' + encoding,
+                              [line.strip() for line in result.stderr.splitlines()])
+                self.assertNotIn('Content-Encoding:', result.stderr)
+                self.assertIn('Referrer-Policy: same-origin', result.stderr)
+                self.assertIn('Cache-Control: public, no-cache', result.stderr)
+                self.assertEqual(result.stderr.count('Cache-Control:'), 1)
+        for path, policy in [('/shop/products/fixture', 'private, no-store, no-transform'),
+                             ('/shop/_nuxt/app.js', 'public, max-age=31536000, immutable')]:
+            result = self.request(path)
+            self.assertIn('Cache-Control: ' + policy, result.stderr)
+            self.assertEqual(result.stderr.count('Cache-Control:'), 1)
+
+    def test_only_anonymous_catalog_reads_keep_api_cache_policy(self):
+        path = '/api/v1/public/products/catalog'
+        for host in ('soulcuts.com.ua', 'api.soulcuts.com.ua'):
+            self.assertIn('Cache-Control: public, max-age=60', self.request(path, host).stderr)
+        for result in (self.request(path, headers=['Cookie: session=fixture']),
+                       self.request(path, headers=['Authorization: Bearer synthetic']),
+                       self.request(path, body='{}'), self.request(path, 'admin.soulcuts.com.ua')):
+            self.assertIn('Cache-Control: no-store, private', result.stderr)
+            self.assertEqual(result.stderr.count('Cache-Control:'), 1)
 
     def test_section_sitemap_manifests_are_private_before_section_proxies(self):
         for path in ('/en/blog/sitemap-manifest.json', '/en/shop/sitemap-manifest.json',
@@ -91,8 +135,14 @@ class CaddyPilotTests(unittest.TestCase):
                 result = self.request(path)
                 self.assertTrue(result.stdout.startswith(f'{upstream}|{path}|'), result.stdout)
 
-    def test_shop_preserves_private_route_noindex_from_upstream(self):
+    def test_private_shop_pages_keep_noindex_and_protect_customer_data(self):
         self.assertIn('x-robots-tag: noindex, nofollow', self.request('/shop/favorites').stderr.lower())
+        for path in ('/shop/cabinet', '/en/shop/checkout/purchase', '/shop/payment/123', '/shop/tracking/fixture',
+                     '/shop/favorites', '/shop/general-balance', '/shop/products/id/1', '/shop/mock-fiscal-documents/1'):
+            with self.subTest(path=path):
+                result = self.request(path)
+                self.assertIn('Cache-Control: no-store, private', result.stderr)
+                self.assertIn('Referrer-Policy: no-referrer', result.stderr)
 
     def test_shop_payment_frame_origins_are_exact(self):
         expected = 'Content-Security-Policy: frame-src https://pay.mbnk.biz https://pay.monobank.ua'

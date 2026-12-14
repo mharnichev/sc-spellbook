@@ -9,14 +9,36 @@
 	}
 }
 
+# Cloudflare negotiates compression. Preserve the incoming Accept-Encoding,
+# including its absence, when proxying to the application.
+(origin_transport) {
+	transport http {
+		compression off
+	}
+}
+
+(private_response) {
+	>Cache-Control "no-store, private"
+	>Referrer-Policy "no-referrer"
+}
+
 (direct_api) {
+	@private_api not {
+		host soulcuts.com.ua api.soulcuts.com.ua
+		method GET HEAD
+		path /api/v1/public/products /api/v1/public/products/* /api/v1/public/categories /api/v1/public/categories/* /api/v1/public/brands /api/v1/public/brands/*
+		header !Authorization
+		header !Cookie
+	}
+	header @private_api {
+		import private_response
+	}
 	reverse_proxy api-ingress-backend:8000 {
+		import origin_transport
 		header_up X-Forwarded-For {client_ip}
 		header_up -CF-Connecting-IP
 		header_up -X-Real-IP
 		header_up -Forwarded
-		header_down Cache-Control "no-store, private"
-		header_down Referrer-Policy "no-referrer"
 	}
 }
 
@@ -37,6 +59,7 @@ www.soulcuts.com.ua {
 	}
 	handle /support-widget {
 		reverse_proxy public-site:3000 {
+			import origin_transport
 			header_down -X-Frame-Options
 		}
 	}
@@ -48,15 +71,13 @@ www.soulcuts.com.ua {
 
 soulcuts.com.ua {
 	import security_headers
-	encode zstd gzip
 
-	header /robots.txt >Cache-Control "no-store"
 	respond /support-widget 404
-	@shop_pages {
-		path /shop /shop/* /en/shop /en/shop/*
-		not path_regexp ^/shop/sitemap(?:-[a-z0-9]+)*\.xml$
+	# Match privateRoute in sc-fe/apps/shop/utils/shopPaths.ts.
+	@private_shop path_regexp private_shop (?i)^/(?:en/)?shop/(?:cabinet|checkout|favorites|general-balance|mock-fiscal-documents|payment|tracking|products/id)(?:/|$)
+	header @private_shop {
+		import private_response
 	}
-	header @shop_pages Cache-Control "no-store, private"
 	@shop_payment_pages path /shop/checkout /shop/checkout/* /shop/payment/* /shop/cabinet/orders/*
 	header @shop_payment_pages Content-Security-Policy "frame-src https://pay.mbnk.biz https://pay.monobank.ua"
 	# Only Shop API families bypass the barbershop BFF. Other API paths retain
@@ -88,7 +109,7 @@ soulcuts.com.ua {
 	@shop path /shop/* /en/shop/*
 	handle @shop {
 		reverse_proxy shop:3000 {
-			header_down Referrer-Policy "no-referrer"
+			import origin_transport
 		}
 	}
 
@@ -97,22 +118,19 @@ soulcuts.com.ua {
 	redir /en/blog /en/blog/ 308
 	@blog path /blog/* /en/blog/*
 	reverse_proxy @blog blog:3000 {
-		header_down Referrer-Policy "strict-origin-when-cross-origin"
+		import origin_transport
 	}
 
-	@private_booking path /booking /booking/*
-	reverse_proxy @private_booking public-site:3000 {
-		header_down Referrer-Policy "no-referrer"
-	}
+	@private_booking path /booking /booking/* /en/booking /en/booking/*
+	header @private_booking >Referrer-Policy "no-referrer"
 
 	reverse_proxy public-site:3000 {
-		header_down Referrer-Policy "strict-origin-when-cross-origin"
+		import origin_transport
 	}
 }
 
 admin.soulcuts.com.ua {
 	import security_headers
-	encode zstd gzip
 	@product_media {
 		method GET HEAD
 		path /media/products/*
@@ -126,12 +144,11 @@ admin.soulcuts.com.ua {
 		import direct_api
 	}
 	reverse_proxy admin-app:3000 {
-		header_down Referrer-Policy "strict-origin-when-cross-origin"
+		import origin_transport
 	}
 }
 
 api.soulcuts.com.ua {
 	import security_headers
-	encode zstd gzip
 	import direct_api
 }
