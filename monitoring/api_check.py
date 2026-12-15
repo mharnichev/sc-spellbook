@@ -4,7 +4,7 @@ from tempfile import TemporaryDirectory
 from unittest.mock import patch
 
 from prometheus_client import CollectorRegistry, Gauge, Histogram, generate_latest
-from api_probe import sanitize
+from api_probe import JOBS, sanitize
 import api_collect as collector
 
 registry = CollectorRegistry()
@@ -16,6 +16,37 @@ h = Histogram('soulcuts_http_request_duration_seconds', 'time',
 h.labels('/api/v1/products/{id}', 'GET', '2xx').observe(0.1)
 raw = generate_latest(registry).decode()
 clean = sanitize(raw)
+assert len(set(JOBS)) == 17
+lag = Histogram('soulcuts_event_loop_lag_seconds', 'lag', registry=registry)
+lag.observe(.01)
+acquire = Histogram('soulcuts_db_request_acquire_seconds', 'acquire', ['pool'], registry=registry)
+for pool in ('main', 'ingress'):
+    acquire.labels(pool).observe(.02)
+current = generate_latest(registry).decode()
+assert 'soulcuts_event_loop_lag_seconds_count 1.0' in sanitize(current)
+assert 'soulcuts_db_request_acquire_seconds_count{pool="main"}' in sanitize(current)
+duration = Histogram('soulcuts_job_duration_seconds', 'duration', ['job', 'outcome'], registry=registry)
+for job in JOBS:
+    duration.labels(job, 'ok').observe(.5)
+future = generate_latest(registry).decode()
+for job in JOBS:
+    assert f'worker_job="{job}"' in sanitize(future)
+for invalid in (
+    'soulcuts_job_sql_statements_total{job="unknown"} 1',
+    'soulcuts_job_items_total{job="sms-queue-worker",outcome="secret"} 1',
+    'soulcuts_job_polls_total{job="sms-queue-worker",result="busy",user="private"} 1',
+    'soulcuts_job_stage_duration_seconds_count{job="sms-queue-worker",stage="unknown",outcome="ok"} 1',
+    'soulcuts_job_provider_duration_seconds_count{job="sms-queue-worker",provider="url",outcome="ok"} 1',
+    'soulcuts_db_request_acquire_seconds_count{pool="other"} 1',
+    'soulcuts_event_loop_lag_seconds_count{request_id="private"} 1',
+    'soulcuts_job_queue_ready{job="sms-queue-worker"} NaN',
+    'soulcuts_unknown_count 1',
+):
+    try:
+        sanitize(raw + invalid + '\n')
+    except ValueError:
+        continue
+    raise AssertionError('unknown metric, value or label accepted')
 assert '_bucket' in clean and '_created' not in clean
 for bad in ('?token=secret', '123456', 'user@example.com'):
     try:
