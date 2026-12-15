@@ -54,6 +54,10 @@ def shop_response_has_noindex(headers, body):
     return header_noindex or meta.noindex
 
 
+def section_path(path):
+    return path[3:] if path.startswith('/en/') else path
+
+
 def sitemap_locations(body, origin, *, index=False, allow_empty=False):
     if len(body) > 50 * 1024 * 1024:
         raise ValueError('Sitemap exceeds the 50 MiB limit')
@@ -74,7 +78,8 @@ def sitemap_locations(body, origin, *, index=False, allow_empty=False):
             raise ValueError('Sitemap contains a noncanonical origin')
         if url.query or url.fragment or url.username or url.password:
             raise ValueError('Sitemap contains query parameters or credentials')
-        if any(url.path == prefix or url.path.startswith(prefix + '/') for prefix in PRIVATE_PREFIXES):
+        path = section_path(url.path)
+        if any(path == prefix or path.startswith(prefix + '/') for prefix in PRIVATE_PREFIXES):
             raise ValueError('Sitemap contains a private route')
         if not url.path.startswith('/'):
             raise ValueError('Sitemap must contain absolute canonical paths')
@@ -92,13 +97,14 @@ def validate_sitemap(body, origin, *, blog=False, scope=None, allow_empty=False)
 def validate_sitemap_index(body, origin, *, shop_indexing=True):
     locations = sitemap_locations(body, origin, index=True)
     paths = {urlsplit(location).path for location in locations}
+    sections = {section_path(path) for path in paths}
     if (not REQUIRED_SITEMAPS <= paths
-            or '/shop/sitemap.xml' in paths
-            or any(not PUBLIC_SITEMAP_LEAF.fullmatch(path) for path in paths)):
+            or '/shop/sitemap.xml' in sections
+            or any(not PUBLIC_SITEMAP_LEAF.fullmatch(path) for path in sections)):
         raise ValueError('Sitemap index contains a missing or unexpected leaf')
     if shop_indexing and SHOP_PAGES_SITEMAP not in paths:
         raise ValueError('Indexable shop is missing its sitemap leaf')
-    if not shop_indexing and any(path.startswith('/shop/') for path in paths):
+    if not shop_indexing and any(path.startswith('/shop/') for path in sections):
         raise ValueError('Shop sitemap leaves advertised while Shop has noindex')
     return locations
 
@@ -108,11 +114,12 @@ def probe_leaf(url, origin):
     if status != 200 or 'xml' not in headers.get('content-type', ''):
         raise ValueError(f'Sitemap endpoint failed: {url} (HTTP {status})')
     path = urlsplit(url).path
-    section = SECTION_SITEMAP_LEAF.fullmatch(path)
-    scope = f'/{section[1]}/' if section else None
-    shard = SHOP_SITEMAP_SHARD.fullmatch(path)
+    prefix = '/en' if path.startswith('/en/') else ''
+    section = SECTION_SITEMAP_LEAF.fullmatch(section_path(path))
+    scope = f'{prefix}/{section[1]}/' if section else None
+    shard = SHOP_SITEMAP_SHARD.fullmatch(section_path(path))
     if shard and shard[1] == 'products':
-        scope = '/shop/products/'
+        scope = prefix + '/shop/products/'
     # A cached root index can briefly reference a bucket that has just emptied.
     count = validate_sitemap(body, origin, scope=scope, allow_empty=shard is not None)
     return {'check': 'sitemap', 'url': url, 'status': status, 'urls': count,
