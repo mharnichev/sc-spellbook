@@ -94,7 +94,7 @@ class PublicSeoTests(unittest.TestCase):
     def test_sitemap_index_rejects_nested_and_external_sitemaps(self):
         origin = 'https://soulcuts.com.ua'
         expected = tuple(origin + path for path in seo.REQUIRED_SITEMAPS | {seo.SHOP_PAGES_SITEMAP})
-        for path in ['/shop/sitemap.xml', '/sitemap.xml', 'https://other.example/blog/sitemap.xml']:
+        for path in ['/shop/sitemap.xml', '/en/shop/sitemap.xml', '/sitemap.xml', 'https://other.example/blog/sitemap.xml']:
             location = origin + path if path.startswith('/') else path
             with self.subTest(path=path), self.assertRaises(ValueError):
                 seo.validate_sitemap_index(sitemap_index(*expected, location), origin)
@@ -117,11 +117,23 @@ class PublicSeoTests(unittest.TestCase):
             with self.assertRaisesRegex(ValueError, 'outside /local-services/'):
                 seo.probe_leaf(origin + path, origin)
 
+    def test_english_sitemap_keeps_its_language_and_product_scope(self):
+        origin = 'https://soulcuts.com.ua'
+        leaf = origin + '/en/shop/sitemap-products-1.xml'
+        core = seo.REQUIRED_SITEMAPS | {seo.SHOP_PAGES_SITEMAP, '/en/blog/sitemap.xml'}
+        index = sitemap_index(*(origin + path for path in core), leaf)
+        self.assertIn(leaf, seo.validate_sitemap_index(index, origin))
+        for path in ['/shop/products/oil', '/en/shop/brands/oil', '/en/shop/checkout']:
+            with patch.object(seo, 'request', return_value=(200, {'content-type': 'application/xml'},
+                                                            sitemap(origin + path).encode())):
+                with self.assertRaises(ValueError):
+                    seo.probe_leaf(leaf, origin)
+
     def test_closed_shop_cannot_advertise_any_urlset(self):
         origin = 'https://soulcuts.com.ua'
         core = [origin + path for path in seo.REQUIRED_SITEMAPS]
         self.assertEqual(seo.validate_sitemap_index(sitemap_index(*core), origin, shop_indexing=False), core)
-        for path in [seo.SHOP_PAGES_SITEMAP, '/shop/sitemap-products-1.xml']:
+        for path in [seo.SHOP_PAGES_SITEMAP, '/shop/sitemap-products-1.xml', '/en/shop/sitemap-pages.xml']:
             with self.assertRaisesRegex(ValueError, 'while Shop has noindex'):
                 seo.validate_sitemap_index(sitemap_index(*core, origin + path), origin, shop_indexing=False)
 
