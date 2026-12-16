@@ -20,7 +20,12 @@ owner_spec.loader.exec_module(owner)
 class OwnerTests(unittest.TestCase):
     def test_latest_state_must_be_running_owner(self):
         running = 'background_workers state=running role=owner code=None'
+        standby = 'background_workers state=standby role=follower code=owner_busy'
         owner.require_owner([running])
+        owner.require_owner([running, standby])
+        owner.require_owner([standby, running])
+        with self.assertRaises(ValueError):
+            owner.require_owner([running, 'background_workers state=lost role=owner code=lease_lost', standby])
         for lines in ([], ['private noise'], [running, 'background_workers state=failed role=owner code=worker_failed'],
                       ['background_workers state=standby role=follower code=owner_busy']):
             with self.subTest(lines=lines), self.assertRaises(ValueError):
@@ -89,16 +94,16 @@ class StartupTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn('uvicorn', calls)
 
-    def test_api_rejects_migration_and_multiple_workers(self):
-        for override in ({'MIGRATIONS_MODE': 'apply'}, {'API_WORKERS': '2'}):
+    def test_api_rejects_migration_and_unexpected_worker_count(self):
+        for override in ({'MIGRATIONS_MODE': 'apply'}, {'API_WORKERS': '3'}):
             result, calls = self.run_start(**override)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(calls, '')
 
-    def test_explicit_forwarding_and_one_worker(self):
+    def test_explicit_forwarding_and_two_workers(self):
         result, calls = self.run_start()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('--workers 1 --proxy-headers --forwarded-allow-ips 172.30.41.2', calls)
+        self.assertIn('--workers 2 --proxy-headers --forwarded-allow-ips 172.30.41.2', calls)
         self.assertNotIn('alembic', calls)
 
 
@@ -182,7 +187,7 @@ class ComposeTests(unittest.TestCase):
 
     def test_owner_and_release_service_are_separate(self):
         api, migration = (self.config['services'][name] for name in ('backend', 'migrate'))
-        self.assertEqual(api['environment']['API_WORKERS'], '1')
+        self.assertEqual(api['environment']['API_WORKERS'], '2')
         self.assertEqual(api['environment']['MIGRATIONS_MODE'], 'check')
         self.assertEqual(api['command'], ['sh', '/app/scripts/start.sh'])
         self.assertEqual(api['stop_grace_period'], '1m30s')

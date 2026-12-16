@@ -8,6 +8,8 @@ STATE = re.compile(r'background_workers state=([a-z]+) role=([a-z]+) code=([A-Za
 
 def require_owner(lines):
     states = [match.groups() for line in lines for match in [STATE.search(line)] if match]
+    # Uvicorn processes can finish startup in either order.
+    states = [state for state in states if state != ('standby', 'follower', 'owner_busy')]
     if not states or states[-1] != ('running', 'owner', 'None'):
         raise ValueError('Latest API background state is not running/owner or owner log evidence is absent')
 
