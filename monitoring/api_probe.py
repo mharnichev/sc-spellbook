@@ -25,6 +25,11 @@ JOBS = (
     'waitlist-offer-scheduler',
 )
 JOB = '|'.join(JOBS)
+JOB_OUTCOMES = {
+    'mono-checkbox-payment-receipt-scheduler': ('lease_busy',),
+    'booking-auto-completion-scheduler': ('not_eligible',),
+    'repeat-booking-scheduler': ('scanned', 'scheduled_or_skipped'),
+}
 POOL = 'main|ingress'
 OWNER = {'pool': POOL, 'job': JOB + '|other'}
 TIMER = {'job': JOB, 'outcome': 'ok|error|cancelled'}
@@ -65,6 +70,9 @@ def sanitize(raw):
                 continue
             if name in EXTRA:
                 rules = EXTRA[name].copy()
+                if name == 'soulcuts_job_items_total':
+                    for outcome in JOB_OUTCOMES.get(labels.get('job'), ()):
+                        rules['outcome'] += '|' + outcome
             elif name == 'soulcuts_db_connections_checked_out':
                 rules = {'pool': 'main|ingress'}
                 pools.add(labels.get('pool'))
