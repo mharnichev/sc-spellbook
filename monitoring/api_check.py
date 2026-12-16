@@ -31,6 +31,19 @@ for job in JOBS:
 future = generate_latest(registry).decode()
 for job in JOBS:
     assert f'worker_job="{job}"' in sanitize(future)
+for job, outcome in (
+    ('mono-checkbox-payment-receipt-scheduler', 'lease_busy'),
+    ('booking-auto-completion-scheduler', 'not_eligible'),
+    ('repeat-booking-scheduler', 'scanned'),
+    ('repeat-booking-scheduler', 'scheduled_or_skipped'),
+):
+    sample = f'soulcuts_job_items_total{{job="{job}",outcome="{outcome}"}} 1\n'
+    assert f'outcome="{outcome}"' in sanitize(raw + sample)
+    try:
+        sanitize(raw + sample.replace(job, 'sms-queue-worker'))
+    except ValueError:
+        continue
+    raise AssertionError('accepted outcome on unrelated job')
 for invalid in (
     'soulcuts_job_sql_statements_total{job="unknown"} 1',
     'soulcuts_job_items_total{job="sms-queue-worker",outcome="secret"} 1',

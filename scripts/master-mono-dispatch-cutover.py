@@ -19,6 +19,7 @@ HEAD = '0191_catalog_cache_revision'
 REVIEWED_CLOSURES = (5, 6, 25, 26, 27)
 REVIEWED_HISTORY = '3d52a2224264778102862cec82f50298a8e2b24737fec161df540b38cd3f6d29'
 FLAG = 'MASTER_MONO_INVOICE_CREATE_ENABLED'
+POLL_FLAG = 'MONO_CHECKBOX_AUTO_ENABLED'
 REFUND_FLAG = 'SHOP_MONO_CHECKBOX_REFUNDS_ENABLED'
 CHECKOUT_FLAGS = ('SHOP_CHECKOUT_ENABLED', 'SHOP_CHECKOUT_PILOT_ENABLED')
 WRITERS = ('backend', 'booking-sms-reminders')
@@ -87,12 +88,18 @@ def atomic_bytes(path, data):
             os.unlink(name)
 
 
-def paused_env(data):
-    assignments = re.findall(rb'(?im)^[ \t]*(?:export[ \t]+)?' + FLAG.encode() + rb'[ \t]*=', data)
-    pattern = rb'(?im)^([ \t]*(?:export[ \t]+)?' + FLAG.encode() + rb'[ \t]*=[ \t]*)(true|false|1|0)([ \t]*(?:#[^\r\n]*)?\r?)$'
+def disable_flag(data, flag):
+    assignments = re.findall(rb'(?im)^[ \t]*(?:export[ \t]+)?' + flag.encode() + rb'[ \t]*=', data)
+    pattern = rb'(?im)^([ \t]*(?:export[ \t]+)?' + flag.encode() + rb'[ \t]*=[ \t]*)(true|false|1|0)([ \t]*(?:#[^\r\n]*)?\r?)$'
+    if not assignments and flag == POLL_FLAG:
+        return data  # Settings defaults to false; verify against both running processes.
     require(len(assignments) == 1 and len(re.findall(pattern, data)) == 1,
-            'Exactly one explicit boolean create flag assignment required')
+            f'Exactly one explicit boolean assignment required for {flag}')
     return re.sub(pattern, lambda match: match[1] + b'false' + match[3], data)
+
+
+def paused_env(data):
+    return disable_flag(disable_flag(data, FLAG), POLL_FLAG)
 
 
 def cas_env(path, expected, replacement):
@@ -104,7 +111,8 @@ def cas_env(path, expected, replacement):
 
 def verify_flags(original, actual, paused):
     require(FLAG in original and type(original[FLAG]) is bool, 'Effective create flag missing')
-    expected = {**original, FLAG: False} if paused else original
+    require(type(original.get(POLL_FLAG)) is bool, 'Effective polling flag missing')
+    expected = {**original, FLAG: False, POLL_FLAG: False} if paused else original
     require(actual == expected, 'Effective flags differ from the exact reviewed phase')
 
 
@@ -342,6 +350,13 @@ class Cutover:
         return {name: json.loads(self.run(command, json.dumps(services[name]['environment']).encode()))
                 for name in WRITERS}
 
+    def verify_paused_config(self, state):
+        # A Compose environment override can shadow the paused env_file.
+        # Refuse before either writer gets a chance to poll.
+        resolved = self.candidate_flags()
+        for name in WRITERS:
+            verify_flags(state['target_flags'][name], resolved[name], paused=True)
+
     def snapshot(self):
         pid = os.environ.get('CUTOVER_LEASE_PID', '')
         require(re.fullmatch(r'[1-9][0-9]{0,9}', pid), 'Paired advisory lease PID required')
@@ -411,8 +426,11 @@ class Cutover:
                      baseline=baseline, phase='prepared', captured=int(time.time()))
         for name in WRITERS:
             verify_flags(flags[name], flags[name], paused=False)
-            value = re.search(rb'(?im)^[ \t]*(?:export[ \t]+)?' + FLAG.encode() + rb'[ \t]*=[ \t]*(true|false|1|0)', original)[1]
-            require(flags[name][FLAG] == (value.lower() in (b'true', b'1')), 'Original file and old process create flag differ')
+            for flag in (FLAG, POLL_FLAG):
+                assignment = re.search(rb'(?im)^[ \t]*(?:export[ \t]+)?' + flag.encode()
+                                       + rb'[ \t]*=[ \t]*(true|false|1|0)', original)
+                enabled = assignment is not None and assignment[1].lower() in (b'true', b'1')
+                require(flags[name][flag] == enabled, 'Original file and old process differ: ' + flag)
         self.directory.mkdir(mode=0o700)
         sync_directory(self.directory.parent)
         atomic_bytes(self.directory / 'original.env', original)
@@ -436,6 +454,7 @@ class Cutover:
         original = self.original(state)
         if not reconcile or private_bytes(self.env) != paused_env(original):
             cas_env(self.env, original, paused_env(original))
+        self.verify_paused_config(state)
         verify_drain(drained, self.snapshot())
         self.save(state, 'paused')
 
@@ -499,6 +518,7 @@ class Cutover:
         original = self.original(state)
         self.save(state, 'resume_intent')
         try:
+            self.verify_lease()
             cas_env(self.env, paused_env(original), original)
             self.start_writers()
             state['resumed_ids'] = self.verify_live(state, False, state['paused_ids'])
@@ -565,6 +585,7 @@ class Cutover:
             require(stopped[key] == state['baseline'][key], 'Changed dispatch history requires investigation: ' + key)
         require(self.marker_matches().get('phase') == 'pending_acceptance', 'Pending acceptance required')
         self.verify_backup()
+        self.verify_paused_config(state)
         try:
             self.start_writers()
             state['paused_ids'] = self.verify_live(state, True, {name: state['writers'][name]['id'] for name in WRITERS})

@@ -229,14 +229,25 @@ class CutoverTests(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             MODULE.verify_candidate_flags(original, original, 'backend')
 
-    def test_paused_flags_allow_exactly_one_difference(self):
-        original = {MODULE.FLAG: True, 'DEBUG': False, 'SHOP_CHECKOUT_ENABLED': False}
-        MODULE.verify_flags(original, {**original, MODULE.FLAG: False}, paused=True)
-        MODULE.verify_flags(original, original, paused=False)
-        for values in (original, {**original, MODULE.FLAG: False, 'DEBUG': True},
-                       {MODULE.FLAG: False}, {**original, MODULE.FLAG: False, 'NEW': False}):
-            with self.subTest(values=values), self.assertRaises(RuntimeError):
-                MODULE.verify_flags(original, values, paused=True)
+    def test_paused_flags_disable_poll_and_create_only(self):
+        for enabled in (True, False):
+            original = {MODULE.FLAG: True, MODULE.POLL_FLAG: enabled, 'DEBUG': False, 'SHOP_CHECKOUT_ENABLED': False}
+            paused = {**original, MODULE.FLAG: False, MODULE.POLL_FLAG: False}
+            MODULE.verify_flags(original, paused, paused=True)
+            MODULE.verify_flags(original, original, paused=False)
+            for values in (original, {**paused, MODULE.POLL_FLAG: True}, {**paused, 'DEBUG': True},
+                           {MODULE.FLAG: False}, {**paused, 'NEW': False}):
+                with self.subTest(values=values), self.assertRaises(RuntimeError):
+                    MODULE.verify_flags(original, values, paused=True)
+
+    def test_poll_pause_preserves_format_and_rejects_ambiguous_assignments(self):
+        base = b'MASTER_MONO_INVOICE_CREATE_ENABLED=1\r\n'
+        line = b'export MONO_CHECKBOX_AUTO_ENABLED = true # saved\r\n'
+        self.assertEqual(MODULE.paused_env(base + line),
+                         MODULE.paused_env(base) + line.replace(b'true', b'false'))
+        for extra in (line + line.lower(), line.replace(b'true', b'unsupported')):
+            with self.assertRaises(RuntimeError):
+                MODULE.paused_env(base + extra)
 
     def test_effective_settings_probe_uses_process_environment_and_aliases_without_secrets(self):
         class Settings:
@@ -276,7 +287,7 @@ class CutoverTests(unittest.TestCase):
         (release / 'versions').mkdir(parents=True)
         (release / 'versions/production.env').write_text('BACKEND_IMAGE=synthetic@sha256:' + 'a' * 64 + '\n')
         (app / 'env').mkdir(); (app / 'backups').mkdir()
-        (app / 'env/backend.env').write_bytes(b'SECRET_KEY=synthetic\nMASTER_MONO_INVOICE_CREATE_ENABLED=true\n')
+        (app / 'env/backend.env').write_bytes(b'SECRET_KEY=synthetic\nMASTER_MONO_INVOICE_CREATE_ENABLED=true\nMONO_CHECKBOX_AUTO_ENABLED=true\n')
         (app / 'env/backend.env').chmod(0o600)
         (app / 'old').mkdir(); (app / 'current').symlink_to(app / 'old')
         backup = app / 'backups/paired'; backup.mkdir(mode=0o700)
@@ -287,7 +298,7 @@ class CutoverTests(unittest.TestCase):
         marker = app / 'backend-recovery-required'
         marker.write_text(f'release={release.resolve()}\nbackup={backup}\nphase=pending_acceptance\n'); marker.chmod(0o600)
 
-        candidate = {MODULE.FLAG: True, 'DEBUG': False, MODULE.REFUND_FLAG: False,
+        candidate = {MODULE.FLAG: True, MODULE.POLL_FLAG: True, 'DEBUG': False, MODULE.REFUND_FLAG: False,
                      **dict.fromkeys(MODULE.CHECKOUT_FLAGS, False)}
 
         class Runtime(MODULE.Cutover):
@@ -304,13 +315,18 @@ class CutoverTests(unittest.TestCase):
                                   'Health': {'Status': 'healthy'}}}
 
             def flags(self, info):
-                create = b'=true' in self.env.read_bytes()
+                create = b'MASTER_MONO_INVOICE_CREATE_ENABLED=true' in self.env.read_bytes()
+                poll = b'MONO_CHECKBOX_AUTO_ENABLED=true' in self.env.read_bytes()
                 if self.generation > 0 or self.target:
-                    return {**candidate, MODULE.FLAG: create}
-                return {MODULE.FLAG: create, 'DEBUG': False, MODULE.CHECKOUT_FLAGS[0]: True}
+                    return {**candidate, MODULE.FLAG: create, MODULE.POLL_FLAG: poll}
+                return {MODULE.FLAG: create, MODULE.POLL_FLAG: poll, 'DEBUG': False, MODULE.CHECKOUT_FLAGS[0]: True}
 
             def candidate_flags(self):
-                return {name: candidate.copy() for name in MODULE.WRITERS}
+                data = self.env.read_bytes()
+                return {name: {**candidate,
+                              MODULE.FLAG: b'MASTER_MONO_INVOICE_CREATE_ENABLED=true' in data,
+                              MODULE.POLL_FLAG: b'MONO_CHECKBOX_AUTO_ENABLED=true' in data}
+                        for name in MODULE.WRITERS}
 
             def snapshot(self):
                 return dict(head=MODULE.HEAD if self.target else MODULE.SOURCE, watermark='private timestamp',
@@ -355,6 +371,30 @@ class CutoverTests(unittest.TestCase):
         job.target = True; job.generation = 3; job.running = True
         job.paused()
         return job
+
+    def test_compose_cannot_reenable_polling_before_paused_start(self):
+        for writer in MODULE.WRITERS:
+            with self.subTest(writer=writer), tempfile.TemporaryDirectory() as directory:
+                job = self.runtime(directory)
+                job.prepare()
+                job.running = False
+                flags = job.candidate_flags()
+                for name in MODULE.WRITERS:
+                    flags[name].update({MODULE.FLAG: False, MODULE.POLL_FLAG: name == writer})
+                with patch.object(job, 'candidate_flags', return_value=flags), self.assertRaises(RuntimeError):
+                    job.pause()
+                self.assertFalse(job.running)
+                self.assertEqual(job.load()['phase'], 'pause_intent')
+
+    def test_lost_lease_before_resume_keeps_polling_disabled(self):
+        with tempfile.TemporaryDirectory() as directory:
+            job = self.paused_runtime(directory)
+            with patch.object(job, 'verify_lease', side_effect=RuntimeError('lost lease')), \
+                    self.assertRaisesRegex(RuntimeError, 'lost lease'):
+                job.resume_under_lock()
+            self.assertFalse(job.running)
+            self.assertIn(b'MONO_CHECKBOX_AUTO_ENABLED=false', job.env.read_bytes())
+            self.assertEqual(job.load()['phase'], 'recovery_required')
 
     def test_same_head_release_completes_the_guarded_acceptance_cycle(self):
         with tempfile.TemporaryDirectory() as directory:
@@ -552,7 +592,7 @@ class CutoverTests(unittest.TestCase):
     def test_original_file_process_flag_drift_blocks_capture(self):
         with tempfile.TemporaryDirectory() as directory:
             job = self.runtime(directory)
-            with patch.object(job, 'flags', return_value={MODULE.FLAG: False, 'DEBUG': False}):
+            with patch.object(job, 'flags', return_value={MODULE.FLAG: False, MODULE.POLL_FLAG: True, 'DEBUG': False}):
                 with self.assertRaises(RuntimeError): job.prepare()
             self.assertFalse(job.journal.exists())
 
