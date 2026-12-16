@@ -29,7 +29,9 @@ jobs:
 
       - name: Validate backup and deployment safeguards
         run: |
-          export CUTOVER_TEST_POSTGRES_IMAGE="$(sed -n 's/^POSTGRES_IMAGE=//p' versions/production.env)"
+          pg_pin="$(sed -n 's/^POSTGRES_IMAGE=//p' versions/production.env)"
+          [[ "$pg_pin" =~ ^postgres@sha256:[0-9a-f]{64}$ ]] || exit 1
+          export CUTOVER_TEST_POSTGRES_IMAGE="mirror.gcr.io/library/$pg_pin"
           docker pull "$CUTOVER_TEST_POSTGRES_IMAGE"
           for script in scripts/deploy.sh scripts/restore-db.sh scripts/backup-db.sh scripts/backup-files.sh scripts/release-lock.sh scripts/verify-background-owner.sh scripts/accept-shop-pilot.sh scripts/rollback.sh scripts/run-english-backfill.sh scripts/run-shop-online-activation.sh scripts/run-shop-online-compose-recovery.sh scripts/run-shop-content-backfill.sh; do
             bash -n "$script"
@@ -40,12 +42,17 @@ jobs:
       - name: Validate Docker Compose
         run: docker compose --env-file versions/production.env -f docker-compose.prod.yml config -q
 
-      - name: Validate isolated monitoring
+      - name: Resolve pinned monitoring images for CI
         run: |
           docker compose --env-file monitoring/images.env -f monitoring/compose.yml config -q
-          set -a
           . monitoring/images.env
-          set +a
+          for key in PROMETHEUS_IMAGE LOKI_IMAGE ALLOY_IMAGE GRAFANA_IMAGE NODE_EXPORTER_IMAGE; do
+            [[ "${!key}" =~ ^(grafana|prom)/[a-z0-9.-]+(:[a-zA-Z0-9.-]+)?@sha256:[0-9a-f]{64}$ ]] || exit 1
+            printf '%s=mirror.gcr.io/%s\n' "$key" "${!key}" >> "$GITHUB_ENV"
+          done
+
+      - name: Validate isolated monitoring
+        run: |
           docker pull "$PROMETHEUS_IMAGE"
           python3 -m pip install --no-deps --target "$RUNNER_TEMP/probe" prometheus-client==0.23.1
           PYTHONPATH="$RUNNER_TEMP/probe" python3 -B monitoring/api_check.py
@@ -70,6 +77,8 @@ jobs:
       - name: Validate Caddyfile
         run: |
           image="$(python3 scripts/verify-deployed-images.py --print-pin CADDY_IMAGE)"
+          [[ "$image" =~ ^caddy@sha256:[0-9a-f]{64}$ ]] || exit 1
+          image="mirror.gcr.io/library/$image"
           docker pull "$image"
           docker run --rm --pull=never \
             -e ACME_EMAIL=admin@soulcuts.com.ua \
