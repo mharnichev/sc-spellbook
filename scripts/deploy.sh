@@ -177,9 +177,12 @@ if env.get("API_METRICS_PORT"):
     sys.exit("API_METRICS_PORT is incompatible with multiple API workers")
 '
   compose exec -T backend python -m app.core.migration_readiness
+  # Install the compatible BE image before changing the scheduler role.
+  compose exec -T backend test -f /app/app/scheduler.py
   compose up -d --no-deps --wait --wait-timeout 180 public-site blog admin-app shop
   compose up -d --no-deps --wait --wait-timeout 90 caddy
   compose up -d --no-deps --wait --wait-timeout 180 backend
+  compose up -d --no-deps --wait --wait-timeout 90 booking-sms-reminders
 elif [[ "${BACKEND_CHANGED}" == true ]]; then
 if [[ "${REQUIRED_SCOPE}" == backend-only ]]; then
   compose --profile release pull backend booking-sms-reminders migrate

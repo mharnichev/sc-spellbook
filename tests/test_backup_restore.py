@@ -381,7 +381,7 @@ if mode=='accepted' and os.environ.get('CUTOVER_RESUMED')!='1' and not Path(os.e
         self.assertEqual(result.returncode, 0, result.stderr)
         calls = self.operations()
         self.assertEqual([c[c.index('--wait-timeout')+2:] for c in calls if 'up' in c],
-                         [['public-site', 'blog', 'admin-app', 'shop'], ['caddy'], ['backend']])
+                         [['public-site', 'blog', 'admin-app', 'shop'], ['caddy'], ['backend'], ['booking-sms-reminders']])
         self.assertFalse(any('stop' in c or 'run' in c for c in calls))
 
     def prepare_admin_only(self):

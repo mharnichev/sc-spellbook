@@ -162,7 +162,7 @@ services:
     env_file:
       - ${POSTGRES_ENV_FILE:-/opt/soulcuts/env/postgres.env}
       - ${BACKEND_ENV_FILE:-/opt/soulcuts/env/backend.env}
-    environment:
+    environment: &backend-environment
       APP_ENV: production
       DEBUG: "false"
       POSTGRES_HOST: postgres
@@ -175,7 +175,7 @@ services:
       SMS_QUEUE_WORKER_ENABLED: "true"
       API_WORKERS: "2"
       MIGRATIONS_MODE: check
-      BACKGROUND_WORKERS_ENABLED: "true"
+      BACKGROUND_WORKERS_ENABLED: "false"
       BACKGROUND_OWNER_HEARTBEAT_SECONDS: "5"
       CUSTOMER_ACTIVITY_NOTIFICATION_SCHEDULER_ENABLED: "true"
       TRUSTED_PROXY_IPS: 172.30.41.2
@@ -229,33 +229,21 @@ services:
     env_file:
       - ${POSTGRES_ENV_FILE:-/opt/soulcuts/env/postgres.env}
       - ${BACKEND_ENV_FILE:-/opt/soulcuts/env/backend.env}
+    # Keep the existing writer identity for cutover, backup and recovery.
     environment:
-      APP_ENV: production
-      DEBUG: "false"
-      POSTGRES_HOST: postgres
-      POSTGRES_PORT: "5432"
-      SENTRY_INCIDENT_STORE: /app/data/private/sentry-incidents/incidents.sqlite3
-      CORS_ORIGINS: https://soulcuts.com.ua,https://www.soulcuts.com.ua,https://admin.soulcuts.com.ua
-    command: >
-      sh -c 'stopping=false;
-      trap "stopping=true" TERM INT;
-      while [ "$$stopping" = false ]; do
-      python -m app.utils.send_booking_sms_reminders & child=$$!;
-      wait "$$child" || true;
-      if [ "$$stopping" = true ]; then wait "$$child" || true; exit 0; fi;
-      sleep $${BOOKING_SMS_REMINDER_INTERVAL_SECONDS:-300} & child=$$!;
-      wait "$$child" || true;
-      done'
+      <<: *backend-environment
+      BACKGROUND_WORKERS_ENABLED: "true"
+      API_WORKERS: "1"
+    command: ["python", "-m", "app.scheduler"]
     entrypoint: []
     volumes:
+      - /opt/soulcuts/data/uploads:/app/data/uploads
       - type: bind
         source: /opt/soulcuts/data/sentry-incidents
         target: /app/data/private/sentry-incidents
         bind:
           create_host_path: false
     depends_on:
-      backend:
-        condition: service_healthy
       postgres:
         condition: service_healthy
 
