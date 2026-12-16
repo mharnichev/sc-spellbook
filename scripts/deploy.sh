@@ -75,6 +75,16 @@ shop_only_image=""
 public_only_image=""
 if [[ -f "${ROOT_DIR}/versions/deploy.scope" ]]; then
   REQUIRED_SCOPE="$(cat "${ROOT_DIR}/versions/deploy.scope")"
+fi
+if [[ "${REQUIRED_SCOPE}" == blue-green ]]; then
+  unset PUBLIC_SITE_IMAGE BLOG_IMAGE ADMIN_APP_IMAGE SHOP_IMAGE CADDY_IMAGE POSTGRES_IMAGE
+elif [[ "${REQUIRED_SCOPE}" == edge-runtime ]]; then
+  unset PUBLIC_SITE_IMAGE BLOG_IMAGE ADMIN_APP_IMAGE SHOP_IMAGE CADDY_IMAGE POSTGRES_IMAGE
+  cmp -s "${PREVIOUS_RELEASE}/versions/production.env" "${ENV_FILE}" || {
+    echo 'Runtime-only release requires unchanged image pins and application settings.' >&2
+    exit 1
+  }
+elif [[ -f "${ROOT_DIR}/versions/deploy.scope" ]]; then
   case "${REQUIRED_SCOPE}" in
     admin-app)
       admin_only_image="$(python3 "${ROOT_DIR}/scripts/admin-only-release.py" "${PREVIOUS_RELEASE}" "${ROOT_DIR}" --allow-unchanged)" ;;
@@ -160,7 +170,25 @@ compose config -q
 python3 "${ROOT_DIR}/scripts/verify-deployed-images.py" --pins-only
 python3 "${ROOT_DIR}/scripts/check-ingress-network.py" "${PROJECT_NAME}_api_ingress"
 export APP_DIR COMPOSE_PROJECT_NAME="${PROJECT_NAME}"
-if [[ "${BACKEND_CHANGED}" == true ]]; then
+if [[ "${REQUIRED_SCOPE}" == blue-green ]]; then
+  python3 -B scripts/blue-green.py "${PREVIOUS_RELEASE}"
+  exit 0
+fi
+if [[ "${REQUIRED_SCOPE}" == edge-runtime ]]; then
+  mkdir -p "${APP_DIR}/routing"
+  # The single-process Prometheus listener must not be shared by two workers.
+  compose config --format json | python3 -c '
+import json, sys
+env = json.load(sys.stdin)["services"]["backend"]["environment"]
+if env.get("API_METRICS_PORT"):
+    sys.exit("API_METRICS_PORT is incompatible with multiple API workers")
+'
+  compose exec -T backend python -m app.core.migration_readiness
+  # Install the compatible BE image before changing the scheduler role.
+  compose exec -T backend test -f /app/app/scheduler.py
+  python3 -B scripts/blue-green.py "${PREVIOUS_RELEASE}"
+  exit 0
+elif [[ "${BACKEND_CHANGED}" == true ]]; then
 if [[ "${REQUIRED_SCOPE}" == backend-only ]]; then
   compose --profile release pull backend booking-sms-reminders migrate
 elif [[ "${REQUIRED_SCOPE}" == backend-admin ]]; then
