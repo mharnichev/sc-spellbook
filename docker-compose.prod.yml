@@ -1,5 +1,24 @@
 name: soulcuts
 
+# One writer per frontend volume. Publish only the public tree, never the
+# server bundle. Preserve editorial mtimes and retain one previous generation.
+x-publish-public: &publish-public
+  - sh
+  - -ec
+  - |
+    cd /published
+    slot=a
+    previous=$$(readlink current || true)
+    if [ "$$previous" = a ]; then slot=b; fi
+    rm -f previous
+    rm -rf "$$slot"
+    cp -a /app/.output/public "$$slot"
+    ln -sfn "$$slot" next
+    if [ -n "$$previous" ]; then ln -s "$$previous" previous; fi
+    mv -Tf next current
+    cd /app
+    exec "$${NITRO_RUNTIME:-node}" .output/server/index.mjs
+
 services:
   caddy:
     image: ${CADDY_IMAGE:-caddy:2.8-alpine}
@@ -12,8 +31,14 @@ services:
       - "443:443/udp"
     volumes:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - /opt/soulcuts/data/uploads/products:/srv/media/products:ro
+      - /opt/soulcuts/data/uploads/images:/srv/media/images:ro
       - caddy_data:/data
       - caddy_config:/config
+      - shop_public:/srv/shop:ro
+      - admin_public:/srv/admin:ro
+      - blog_public:/srv/blog:ro
+      - site_public:/srv/site:ro
     networks:
       default: {}
       api_ingress:
@@ -37,6 +62,9 @@ services:
 
   public-site:
     image: ${PUBLIC_SITE_IMAGE:?PUBLIC_SITE_IMAGE is required}
+    command: *publish-public
+    volumes:
+      - site_public:/published
     restart: unless-stopped
     env_file:
       - ${PUBLIC_SITE_ENV_FILE:-/opt/soulcuts/env/public-site.env}
@@ -57,6 +85,9 @@ services:
 
   blog:
     image: ${BLOG_IMAGE:?BLOG_IMAGE is required}
+    command: *publish-public
+    volumes:
+      - blog_public:/published
     restart: unless-stopped
     env_file:
       - ${BLOG_ENV_FILE:-/opt/soulcuts/env/blog.env}
@@ -79,6 +110,9 @@ services:
 
   admin-app:
     image: ${ADMIN_APP_IMAGE:?ADMIN_APP_IMAGE is required}
+    command: *publish-public
+    volumes:
+      - admin_public:/published
     restart: unless-stopped
     env_file:
       - ${ADMIN_APP_ENV_FILE:-/opt/soulcuts/env/admin-app.env}
@@ -98,6 +132,9 @@ services:
 
   shop:
     image: ${SHOP_IMAGE:?SHOP_IMAGE must be supplied after candidate acceptance}
+    command: *publish-public
+    volumes:
+      - shop_public:/published
     restart: unless-stopped
     env_file:
       - ${SHOP_ENV_FILE:-/opt/soulcuts/env/shop.env}
@@ -271,3 +308,7 @@ volumes:
   caddy_data:
   caddy_config:
   postgres_data:
+  site_public:
+  blog_public:
+  admin_public:
+  shop_public:
