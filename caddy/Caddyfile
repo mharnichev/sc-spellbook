@@ -17,6 +17,12 @@
 	}
 }
 
+# Only the container's own readiness probe can reach this listener.
+http://127.0.0.1:8080 {
+	bind 127.0.0.1
+	respond /healthz "ok" 200
+}
+
 (private_response) {
 	>Cache-Control "no-store, private"
 	>Referrer-Policy "no-referrer"
