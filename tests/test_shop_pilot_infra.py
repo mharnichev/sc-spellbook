@@ -164,7 +164,7 @@ class ComposeTests(unittest.TestCase):
         public_site = services['public-site']['environment']
         self.assertEqual(
             public_site['NUXT_SITEMAP_SECTION_MANIFESTS'],
-            'http://blog:3000/blog/sitemap-manifest.json,http://shop:3000/shop/sitemap-manifest.json',
+            'http://caddy:8000/blog/sitemap-manifest.json,http://caddy:8000/shop/sitemap-manifest.json',
         )
         self.assertNotIn('NUXT_SITEMAP_EXTRA_PATHS', public_site)
 
@@ -254,7 +254,7 @@ class ComposeTests(unittest.TestCase):
         self.assertEqual(api['SMS_QUEUE_WORKER_ENABLED'], 'true')
         shop = self.config['services']['shop']['environment']
         self.assertEqual(shop['NUXT_PUBLIC_API_BASE'], '/api/v1')
-        self.assertEqual(shop['NUXT_API_BASE'], 'http://backend:8000/api/v1')
+        self.assertEqual(shop['NUXT_API_BASE'], 'http://caddy:8000/api/v1')
         self.assertEqual(shop['NUXT_APP_BASE_URL'], '/')
         self.assertEqual(shop['NUXT_PUBLIC_DOBRODESK_ENABLED'], 'false')
 

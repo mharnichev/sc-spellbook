@@ -76,7 +76,9 @@ public_only_image=""
 if [[ -f "${ROOT_DIR}/versions/deploy.scope" ]]; then
   REQUIRED_SCOPE="$(cat "${ROOT_DIR}/versions/deploy.scope")"
 fi
-if [[ "${REQUIRED_SCOPE}" == edge-runtime ]]; then
+if [[ "${REQUIRED_SCOPE}" == blue-green ]]; then
+  unset PUBLIC_SITE_IMAGE BLOG_IMAGE ADMIN_APP_IMAGE SHOP_IMAGE CADDY_IMAGE POSTGRES_IMAGE
+elif [[ "${REQUIRED_SCOPE}" == edge-runtime ]]; then
   unset PUBLIC_SITE_IMAGE BLOG_IMAGE ADMIN_APP_IMAGE SHOP_IMAGE CADDY_IMAGE POSTGRES_IMAGE
   cmp -s "${PREVIOUS_RELEASE}/versions/production.env" "${ENV_FILE}" || {
     echo 'Runtime-only release requires unchanged image pins and application settings.' >&2
@@ -168,7 +170,12 @@ compose config -q
 python3 "${ROOT_DIR}/scripts/verify-deployed-images.py" --pins-only
 python3 "${ROOT_DIR}/scripts/check-ingress-network.py" "${PROJECT_NAME}_api_ingress"
 export APP_DIR COMPOSE_PROJECT_NAME="${PROJECT_NAME}"
+if [[ "${REQUIRED_SCOPE}" == blue-green ]]; then
+  python3 -B scripts/blue-green.py "${PREVIOUS_RELEASE}"
+  exit 0
+fi
 if [[ "${REQUIRED_SCOPE}" == edge-runtime ]]; then
+  mkdir -p "${APP_DIR}/routing"
   # The single-process Prometheus listener must not be shared by two workers.
   compose config --format json | python3 -c '
 import json, sys
@@ -179,10 +186,8 @@ if env.get("API_METRICS_PORT"):
   compose exec -T backend python -m app.core.migration_readiness
   # Install the compatible BE image before changing the scheduler role.
   compose exec -T backend test -f /app/app/scheduler.py
-  compose up -d --no-deps --wait --wait-timeout 180 public-site blog admin-app shop
-  compose up -d --no-deps --wait --wait-timeout 90 caddy
-  compose up -d --no-deps --wait --wait-timeout 180 backend
-  compose up -d --no-deps --wait --wait-timeout 90 booking-sms-reminders
+  python3 -B scripts/blue-green.py "${PREVIOUS_RELEASE}"
+  exit 0
 elif [[ "${BACKEND_CHANGED}" == true ]]; then
 if [[ "${REQUIRED_SCOPE}" == backend-only ]]; then
   compose --profile release pull backend booking-sms-reminders migrate
@@ -358,11 +363,7 @@ done
 if [[ "${BACKEND_CHANGED}" == false ]]; then
   bash "${ROOT_DIR}/scripts/verify-release-runtime.sh" "${ROOT_DIR}"
   ln -sfn "${ROOT_DIR}" "${CURRENT_LINK}"
-  if [[ "${REQUIRED_SCOPE}" == edge-runtime ]]; then
-    echo "Runtime configuration updated without migrations: ${ROOT_DIR}"
-  else
-    echo "Frontend-only deployment completed: ${ROOT_DIR}; backend and writers unchanged."
-  fi
+  echo "Frontend-only deployment completed: ${ROOT_DIR}; backend and writers unchanged."
   exit 0
 fi
 printf 'phase=pending_acceptance\n' >> "${RECOVERY_MARKER}"

@@ -377,12 +377,13 @@ if mode=='accepted' and os.environ.get('CUTOVER_RESUMED')!='1' and not Path(os.e
         self.assertIn('API_METRICS_PORT', result.stderr)
         self.assertFalse(any('up' in c for c in self.operations()))
         del self.env['TEST_METRICS']
+        probe = self.release_root / 'scripts/blue-green.py'
+        probe.write_text("import sys\nfrom pathlib import Path\nassert Path(sys.argv[1]) == Path(" +
+                         repr(str(self.previous)) + ")\nprint('handoff to blue-green')\n")
         result = self.run_script('deploy.sh')
         self.assertEqual(result.returncode, 0, result.stderr)
-        calls = self.operations()
-        self.assertEqual([c[c.index('--wait-timeout')+2:] for c in calls if 'up' in c],
-                         [['public-site', 'blog', 'admin-app', 'shop'], ['caddy'], ['backend'], ['booking-sms-reminders']])
-        self.assertFalse(any('stop' in c or 'run' in c for c in calls))
+        self.assertIn('handoff to blue-green', result.stdout)
+        self.assertFalse(any('stop' in c or 'run' in c or 'up' in c for c in self.operations()))
 
     def prepare_admin_only(self):
         self.prepare_deploy()

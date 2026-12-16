@@ -28,6 +28,34 @@ http://127.0.0.1:8080 {
 	>Referrer-Policy "no-referrer"
 }
 
+# Only the host release script can change the active directory.
+(slot) {
+	@{args[0]}_green file {
+		root /routing
+		try_files /active/{args[1]}
+	}
+	vars {
+		{args[0]} {args[2]}
+		{args[0]}_dir {args[0]}
+	}
+	vars @{args[0]}_green {
+		{args[0]} {args[3]}
+		{args[0]}_dir {args[0]}-green
+	}
+}
+
+# Docker-only SSR requests must follow the same switch as browser traffic.
+http://:8000 {
+	import slot api backend api-ingress-backend:8000 api-ingress-green:8000
+	import slot blog blog blog:3000 blog-green:3000
+	import slot shop shop shop:3000 shop-green:3000
+	@blog_manifest path /blog/sitemap-manifest.json
+	@shop_manifest path /shop/sitemap-manifest.json
+	reverse_proxy @blog_manifest {vars.blog}
+	reverse_proxy @shop_manifest {vars.shop}
+	reverse_proxy /api/v1/* {vars.api}
+}
+
 (direct_api) {
 	@private_api not {
 		host soulcuts.com.ua api.soulcuts.com.ua
@@ -39,7 +67,7 @@ http://127.0.0.1:8080 {
 	header @private_api {
 		import private_response
 	}
-	reverse_proxy api-ingress-backend:8000 {
+	reverse_proxy {vars.api} {
 		import origin_transport
 		header_up X-Forwarded-For {client_ip}
 		header_up -CF-Connecting-IP
@@ -56,22 +84,22 @@ http://127.0.0.1:8080 {
 		method GET HEAD
 		path_regexp {args[0]}_hashed "^{args[2]}_nuxt/([^/]+\.)?[a-zA-Z0-9_-]{8,}\.(js|css|wasm|ico|woff2?|png|webp|avif|jpe?g|svg|mp4|webm)$"
 		file {
-			root /srv/{args[0]}
-			try_files /current{path} /previous{path}
+			root /srv
+			try_files /{args[0]}/current{path} /{args[0]}/previous{path} /{args[0]}-green/current{path}
 		}
 	}
 	handle @{args[0]}_hashed {
 		header Cache-Control "public, max-age=31536000, immutable"
 		rewrite * {file_match.relative}
 		file_server {
-			root /srv/{args[0]}
+			root /srv
 		}
 	}
 	@{args[0]}_file {
 		method GET HEAD
 		path_regexp {args[0]}_file {args[1]}
 		file {
-			root /srv/{args[0]}/current
+			root /srv/{vars.{args[0]}_dir}/current
 			try_files {path}
 		}
 	}
@@ -81,7 +109,7 @@ http://127.0.0.1:8080 {
 			@{args[0]}_mutable path */latest.json */_payload.json *.webmanifest
 			header @{args[0]}_mutable Cache-Control "public, no-cache"
 			file_server {
-				root /srv/{args[0]}/current
+				root /srv/{vars.{args[0]}_dir}/current
 			}
 		}
 	}
@@ -92,7 +120,7 @@ http://127.0.0.1:8080 {
 		method GET HEAD
 		path_regexp site_html ^/(en/)?(about|blog-faq|terms|careers|contacts|znyzhka-dlia-zsu)$
 		file {
-			root /srv/site/current
+			root /srv/{vars.site_dir}/current
 			try_files {path}/index.html
 		}
 	}
@@ -106,7 +134,7 @@ http://127.0.0.1:8080 {
 		}
 		rewrite * {file_match.relative}
 		file_server {
-			root /srv/site/current
+			root /srv/{vars.site_dir}/current
 			disable_canonical_uris
 		}
 	}
@@ -117,7 +145,7 @@ http://127.0.0.1:8080 {
 		method GET HEAD
 		path_regexp blog_html ^/(en/)?blog/((about|contacts|terms)|posts/(barbering-in-the-museum|history-of-idem-na-bukvy))?$
 		file {
-			root /srv/blog/current
+			root /srv/{vars.blog_dir}/current
 			try_files {path}/index.html
 		}
 	}
@@ -130,7 +158,7 @@ http://127.0.0.1:8080 {
 		}
 		rewrite * {file_match.relative}
 		file_server {
-			root /srv/blog/current
+			root /srv/{vars.blog_dir}/current
 			disable_canonical_uris
 		}
 	}
@@ -146,13 +174,14 @@ http://127.0.0.1:8080 {
 }
 
 www.soulcuts.com.ua {
+	import slot site public-site public-site:3000 public-site-green:3000
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
 		-Server
 	}
 	handle /support-widget {
-		reverse_proxy public-site:3000 {
+		reverse_proxy {vars.site} {
 			import origin_transport
 			header_down -X-Frame-Options
 		}
@@ -164,6 +193,10 @@ www.soulcuts.com.ua {
 }
 
 soulcuts.com.ua {
+	import slot site public-site public-site:3000 public-site-green:3000
+	import slot shop shop shop:3000 shop-green:3000
+	import slot blog blog blog:3000 blog-green:3000
+	import slot api backend api-ingress-backend:8000 api-ingress-green:8000
 	import security_headers
 
 	@uploaded {
@@ -227,7 +260,7 @@ soulcuts.com.ua {
 	redir /en/shop /en/shop/ 308
 	@shop path /shop/* /en/shop/*
 	handle @shop {
-		reverse_proxy shop:3000 {
+		reverse_proxy {vars.shop} {
 			import origin_transport
 		}
 	}
@@ -236,19 +269,21 @@ soulcuts.com.ua {
 
 	redir /en/blog /en/blog/ 308
 	@blog path /blog/* /en/blog/*
-	reverse_proxy @blog blog:3000 {
+	reverse_proxy @blog {vars.blog} {
 		import origin_transport
 	}
 
 	@private_booking path /booking /booking/* /en/booking /en/booking/*
 	header @private_booking >Referrer-Policy "no-referrer"
 
-	reverse_proxy public-site:3000 {
+	reverse_proxy {vars.site} {
 		import origin_transport
 	}
 }
 
 admin.soulcuts.com.ua {
+	import slot admin admin-app admin-app:3000 admin-app-green:3000
+	import slot api backend api-ingress-backend:8000 api-ingress-green:8000
 	import security_headers
 	import public_files admin ^/(_nuxt/|icons/|onboarding/|manifest).*\.(js|css|wasm|json|webmanifest|svg|ico|woff2?|ttf|png|webp|avif|jpe?g|mp4|webm)$ /
 	@product_media {
@@ -263,12 +298,13 @@ admin.soulcuts.com.ua {
 	handle @browser_api {
 		import direct_api
 	}
-	reverse_proxy admin-app:3000 {
+	reverse_proxy {vars.admin} {
 		import origin_transport
 	}
 }
 
 api.soulcuts.com.ua {
+	import slot api backend api-ingress-backend:8000 api-ingress-green:8000
 	import security_headers
 	import direct_api
 }

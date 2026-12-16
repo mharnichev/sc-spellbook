@@ -48,34 +48,57 @@ single supervised process. No PostgreSQL restart or migration is involved.
   then recreate both backend and reminders from the previous release under
   the release lock. Verify API readiness, ownership and image identities.
 
-## Proposed blue/green rollout on one VPS
+## Image-only releases on one VPS
 
-This section is a design. The current rollout does not implement these steps.
+Use `versions/deploy.scope` = `blue-green` after the one-time `edge-runtime`
+installation. Set immutable digests in `versions/production.env`. Keep Compose,
+Caddy, engines, environment and database schema unchanged. Do not mix in
+provider, permissions, queue format or other incompatible behaviour changes.
+This path requires both application versions to tolerate the same requests,
+data and sessions. Use the existing controlled cutover for schema changes.
+Keep the same server environment files throughout the operation.
 
-1. Keep Caddy, PostgreSQL, uploads and persistent queues outside the two slots.
-   Keep the private API ingress and trusted Caddy address. Give blue and green
-   distinct service names, internal Nuxt API URLs and public asset volumes.
-   Keep the shared job process running throughout API-only switches.
-   Upgrade it separately when its contracts are compatible with both slots.
-2. Keep the release lock. Check memory and DB pool headroom for the overlap.
-   Start only changed services in the inactive slot. Pin the others to the
-   active services. Use additive schema changes with bounded lock waits.
-   Backfill separately and remove old fields only after rollback expires.
-   Retain the existing controlled cutover for incompatible migrations.
-3. Require healthy processes, DB readiness, the expected schema, scheduler
-   ownership, real HTML, sitemap and asset checks via the candidate network.
-   Only the active slot can publish canonical responses.
-4. Configure Caddy once with two routes. Bind a small control directory
-   read-only. A file matcher checks for a green marker once per request.
-   The deployer creates it by atomic rename on the same filesystem or
-   unlinks it to select blue. Keep admin off. Do not mount the marker file
-   itself. Persist the selected slot across restarts. Serialize switches.
-5. Check public responses, 5xx and latency after switching. Keep the old
-   slot alive until accepted and in-flight requests have drained. Keep old
-   hashed assets for existing tabs. On failure restore the previous marker
-   before stopping the candidate. Never replay a payment or booking POST.
-   Reconcile the marker with the release pointer after interruption.
+The host needs curl with working certificate trust for the public and admin
+hostnames via loopback, and sufficient capacity for both generations. Budget
+up to four HTTP workers plus the job owner, frontend copies and their pools.
+The first installation must recreate the existing Caddy listener. Schedule a
+maintenance window for this and the preceding legacy API update.
 
-This only addresses application releases. Host, database and ingress failures
-still affect both slots. Provisioning the initial Caddy routes requires a
-separate cutover.
+1. The release lock protects the entire operation. Validate the running
+   release, local HTTPS and matching configuration. Check the incoming schema
+   with the candidate image before starting a new API. Never apply migrations.
+2. Start only changed services with the green profile, isolated frontend
+   volumes and a separate ingress IP. For initial installation start all five.
+   Docker checks readiness. Caddy probes the service three times. During
+   installation the old proxy can only test the API until SSR routing exists.
+3. Rename the host routing directory from pending to active. Caddy checks
+   per-service files for browser traffic, SSR and sitemap manifests. The
+   directory is read-only in Caddy. No administration listener or DNS switch
+   is needed. The first rollout replaces the proxy at this point.
+4. Probe local HTTPS, allow 15 seconds for requests to drain, then replace
+   primary containers. The scheduler has no green copy. Replace it once for
+   backend changes and verify its PostgreSQL lock. Jobs pause during restart.
+   Check the eight running images and schema, switch back to primary, probe
+   again, wait 15 seconds and retire green. Requests longer than the drain
+   and container stop grace period can still be interrupted.
+5. On rejection before primary replacement, return to the original containers.
+   On subsequent releases, failed primary replacement restores previous image
+   pins while green serves. After acceptance, a rollback is another image-only
+   release with the previous compatible digests. Never replay a client write.
+
+## Interrupted release
+
+Stop further deployment attempts. Inspect the release lock PID, current link,
+candidate directory, Docker service IDs, image digests, readiness and scheduler
+ownership. A pending directory means primary is selected. An active directory
+lists services routed to green. Neither directory alone establishes which
+version is running. Preserve both generations until verified.
+
+If primary is intact, verify it directly before moving active back to pending.
+If primary is partially replaced, keep green serving while completing primary
+with the intended pins. During the initial transition do not start a legacy
+API with embedded jobs alongside the dedicated scheduler. Verify one owner,
+schema, images and HTTPS before accepting the release. Retire only the listed
+green containers after draining, reconcile current and clear pending under
+exclusive operator control. Check for an interrupted current.next symlink.
+Never remove a live lock or a backend recovery marker to force a release.
