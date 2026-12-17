@@ -1,5 +1,24 @@
 name: soulcuts
 
+# One writer per frontend volume. Publish only the public tree, never the
+# server bundle. Preserve editorial mtimes and retain one previous generation.
+x-publish-public: &publish-public
+  - sh
+  - -ec
+  - |
+    cd /published
+    slot=a
+    previous=$$(readlink current || true)
+    if [ "$$previous" = a ]; then slot=b; fi
+    rm -f previous
+    rm -rf "$$slot"
+    cp -a /app/.output/public "$$slot"
+    ln -sfn "$$slot" next
+    if [ -n "$$previous" ]; then ln -s "$$previous" previous; fi
+    mv -Tf next current
+    cd /app
+    exec "$${NITRO_RUNTIME:-node}" .output/server/index.mjs
+
 services:
   caddy:
     image: ${CADDY_IMAGE:-caddy:2.8-alpine}
@@ -12,8 +31,19 @@ services:
       - "443:443/udp"
     volumes:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
+      - /opt/soulcuts/data/uploads/products:/srv/media/products:ro
+      - /opt/soulcuts/data/uploads/images:/srv/media/images:ro
+      - /opt/soulcuts/routing:/routing:ro
       - caddy_data:/data
       - caddy_config:/config
+      - shop_public:/srv/shop:ro
+      - shop_green:/srv/shop-green:ro
+      - admin_public:/srv/admin:ro
+      - admin_green:/srv/admin-green:ro
+      - blog_public:/srv/blog:ro
+      - blog_green:/srv/blog-green:ro
+      - site_public:/srv/site:ro
+      - site_green:/srv/site-green:ro
     networks:
       default: {}
       api_ingress:
@@ -36,7 +66,11 @@ services:
       retries: 3
 
   public-site:
+    &public-site
     image: ${PUBLIC_SITE_IMAGE:?PUBLIC_SITE_IMAGE is required}
+    command: *publish-public
+    volumes:
+      - site_public:/published
     restart: unless-stopped
     env_file:
       - ${PUBLIC_SITE_ENV_FILE:-/opt/soulcuts/env/public-site.env}
@@ -44,8 +78,8 @@ services:
       NITRO_HOST: 0.0.0.0
       NITRO_PORT: "3000"
       NODE_ENV: production
-      NUXT_API_BASE: http://backend:8000/api/v1
-      NUXT_SITEMAP_SECTION_MANIFESTS: "http://blog:3000/blog/sitemap-manifest.json,http://shop:3000/shop/sitemap-manifest.json"
+      NUXT_API_BASE: http://caddy:8000/api/v1
+      NUXT_SITEMAP_SECTION_MANIFESTS: "http://caddy:8000/blog/sitemap-manifest.json,http://caddy:8000/shop/sitemap-manifest.json"
     expose:
       - "3000"
     healthcheck:
@@ -56,7 +90,11 @@ services:
       start_period: 30s
 
   blog:
+    &blog
     image: ${BLOG_IMAGE:?BLOG_IMAGE is required}
+    command: *publish-public
+    volumes:
+      - blog_public:/published
     restart: unless-stopped
     env_file:
       - ${BLOG_ENV_FILE:-/opt/soulcuts/env/blog.env}
@@ -65,7 +103,7 @@ services:
       NITRO_PORT: "3000"
       NODE_ENV: production
       NUXT_APP_BASE_URL: /
-      NUXT_API_BASE: http://backend:8000/api/v1
+      NUXT_API_BASE: http://caddy:8000/api/v1
       NUXT_PUBLIC_BLOG_SITE_URL: https://soulcuts.com.ua/blog
       NUXT_PUBLIC_SITE_URL: https://soulcuts.com.ua/blog
     expose:
@@ -78,7 +116,11 @@ services:
       start_period: 30s
 
   admin-app:
+    &admin-app
     image: ${ADMIN_APP_IMAGE:?ADMIN_APP_IMAGE is required}
+    command: *publish-public
+    volumes:
+      - admin_public:/published
     restart: unless-stopped
     env_file:
       - ${ADMIN_APP_ENV_FILE:-/opt/soulcuts/env/admin-app.env}
@@ -97,7 +139,11 @@ services:
       start_period: 30s
 
   shop:
+    &shop
     image: ${SHOP_IMAGE:?SHOP_IMAGE must be supplied after candidate acceptance}
+    command: *publish-public
+    volumes:
+      - shop_public:/published
     restart: unless-stopped
     env_file:
       - ${SHOP_ENV_FILE:-/opt/soulcuts/env/shop.env}
@@ -106,7 +152,7 @@ services:
       NITRO_HOST: 0.0.0.0
       NITRO_PORT: "3000"
       NUXT_APP_BASE_URL: /
-      NUXT_API_BASE: http://backend:8000/api/v1
+      NUXT_API_BASE: http://caddy:8000/api/v1
       NUXT_PUBLIC_API_BASE: /api/v1
       NUXT_PUBLIC_SEARCH_INDEXING_ENABLED: ${NUXT_PUBLIC_SEARCH_INDEXING_ENABLED:-false}
     expose:
@@ -119,13 +165,14 @@ services:
       start_period: 30s
 
   backend:
+    &backend
     image: ${BACKEND_IMAGE:?BACKEND_IMAGE is required}
     restart: unless-stopped
     stop_grace_period: 90s
     env_file:
       - ${POSTGRES_ENV_FILE:-/opt/soulcuts/env/postgres.env}
       - ${BACKEND_ENV_FILE:-/opt/soulcuts/env/backend.env}
-    environment:
+    environment: &backend-environment
       APP_ENV: production
       DEBUG: "false"
       POSTGRES_HOST: postgres
@@ -136,9 +183,9 @@ services:
       CAMPAIGN_RUN_SCHEDULER_ENABLED: "true"
       CAMPAIGN_RUN_SCHEDULER_INTERVAL_SECONDS: "30"
       SMS_QUEUE_WORKER_ENABLED: "true"
-      API_WORKERS: "1"
+      API_WORKERS: "2"
       MIGRATIONS_MODE: check
-      BACKGROUND_WORKERS_ENABLED: "true"
+      BACKGROUND_WORKERS_ENABLED: "false"
       BACKGROUND_OWNER_HEARTBEAT_SECONDS: "5"
       CUSTOMER_ACTIVITY_NOTIFICATION_SCHEDULER_ENABLED: "true"
       TRUSTED_PROXY_IPS: 172.30.41.2
@@ -169,6 +216,7 @@ services:
     expose:
       - "8000"
     volumes:
+      - job_metrics:/run/soulcuts-job-metrics:ro
       - /opt/soulcuts/data/uploads:/app/data/uploads
       - type: bind
         source: /opt/soulcuts/data/sentry-incidents
@@ -192,35 +240,50 @@ services:
     env_file:
       - ${POSTGRES_ENV_FILE:-/opt/soulcuts/env/postgres.env}
       - ${BACKEND_ENV_FILE:-/opt/soulcuts/env/backend.env}
+    # Keep the existing writer identity for cutover, backup and recovery.
     environment:
-      APP_ENV: production
-      DEBUG: "false"
-      POSTGRES_HOST: postgres
-      POSTGRES_PORT: "5432"
-      SENTRY_INCIDENT_STORE: /app/data/private/sentry-incidents/incidents.sqlite3
-      CORS_ORIGINS: https://soulcuts.com.ua,https://www.soulcuts.com.ua,https://admin.soulcuts.com.ua
-    command: >
-      sh -c 'stopping=false;
-      trap "stopping=true" TERM INT;
-      while [ "$$stopping" = false ]; do
-      python -m app.utils.send_booking_sms_reminders & child=$$!;
-      wait "$$child" || true;
-      if [ "$$stopping" = true ]; then wait "$$child" || true; exit 0; fi;
-      sleep $${BOOKING_SMS_REMINDER_INTERVAL_SECONDS:-300} & child=$$!;
-      wait "$$child" || true;
-      done'
+      <<: *backend-environment
+      BACKGROUND_WORKERS_ENABLED: "true"
+      API_WORKERS: "1"
+      PROMETHEUS_MULTIPROC_DIR: /run/soulcuts-job-metrics
+    command: ["python", "-m", "app.scheduler"]
     entrypoint: []
     volumes:
+      - job_metrics:/run/soulcuts-job-metrics
+      - /opt/soulcuts/data/uploads:/app/data/uploads
       - type: bind
         source: /opt/soulcuts/data/sentry-incidents
         target: /app/data/private/sentry-incidents
         bind:
           create_host_path: false
     depends_on:
-      backend:
-        condition: service_healthy
       postgres:
         condition: service_healthy
+
+  public-site-green:
+    <<: *public-site
+    profiles: [green]
+    volumes: [site_green:/published]
+  shop-green:
+    <<: *shop
+    profiles: [green]
+    volumes: [shop_green:/published]
+  blog-green:
+    <<: *blog
+    profiles: [green]
+    volumes: [blog_green:/published]
+  admin-app-green:
+    <<: *admin-app
+    profiles: [green]
+    volumes: [admin_green:/published]
+  backend-green:
+    <<: *backend
+    profiles: [green]
+    networks:
+      default: {}
+      api_ingress:
+        ipv4_address: 172.30.41.4
+        aliases: [api-ingress-green]
 
   migrate:
     profiles: [release]
@@ -271,3 +334,12 @@ volumes:
   caddy_data:
   caddy_config:
   postgres_data:
+  site_public:
+  blog_public:
+  admin_public:
+  shop_public:
+  site_green:
+  shop_green:
+  blog_green:
+  admin_green:
+  job_metrics:

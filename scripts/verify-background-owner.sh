@@ -4,13 +4,21 @@ ROOT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 compose() {
   docker compose --project-name "${COMPOSE_PROJECT_NAME:-soulcuts}" --env-file "${ROOT_DIR}/versions/production.env" -f "${ROOT_DIR}/docker-compose.prod.yml" "$@"
 }
-cid="$(compose ps -q backend)"
-[[ -n "${cid}" && "${cid}" != *$'\n'* ]] || { echo 'Expected exactly one API container' >&2; exit 1; }
+cid="$(compose ps -q booking-sms-reminders)"
+[[ -n "${cid}" && "${cid}" != *$'\n'* ]] || { echo 'Expected exactly one scheduler container' >&2; exit 1; }
 started="$(docker inspect -f '{{.State.StartedAt}}' "${cid}")"
-[[ -n "${started}" ]] || { echo 'API start timestamp unavailable' >&2; exit 1; }
+[[ -n "${started}" ]] || { echo 'Scheduler start timestamp unavailable' >&2; exit 1; }
+# A running container may still be importing its modules. Wait only for
+# the first state, never retry a failed or lost owner as a successful start.
+for attempt in {1..60}; do
+  if docker logs --since "${started}" "${cid}" 2>&1 | grep 'background_workers state=' >/dev/null; then
+    break
+  fi
+  sleep 1
+done
 docker logs --since "${started}" "${cid}" 2>&1 | python3 "${ROOT_DIR}/scripts/verify-background-owner.py"
 # Only read the existing owner's lock. This process never acquires ownership.
-compose exec -T backend python -c '
+compose exec -T booking-sms-reminders python -c '
 from sqlalchemy import create_engine, text
 from app.core.config import settings
 engine=None
@@ -28,5 +36,5 @@ finally:
         engine.dispose()
 '
 # Detect an intervening owner failure or container restart before accepting.
-[[ "$(compose ps -q backend)" == "${cid}" && "$(docker inspect -f '{{.State.StartedAt}}' "${cid}")" == "${started}" ]]
+[[ "$(compose ps -q booking-sms-reminders)" == "${cid}" && "$(docker inspect -f '{{.State.StartedAt}}' "${cid}")" == "${started}" ]]
 docker logs --since "${started}" "${cid}" 2>&1 | python3 "${ROOT_DIR}/scripts/verify-background-owner.py"
