@@ -31,8 +31,40 @@ class BlueGreenTests(unittest.TestCase):
         self.addCleanup(env.stop)
         self.deploy = runpy.run_path(str(ROOT / 'scripts/blue-green.py'))['deploy']
         self.state = self.deploy.__globals__
+        self.ready = self.state['ready']
         self.state.update(ROOT=self.new, verify=lambda *_: None, ready=lambda *_: None,
                           compose=lambda *_args, **_kwargs: None, ingress=lambda: None)
+
+    def test_switch_overlaps_checks_but_final_probe_waits_for_drain(self):
+        for ingress_time in (0, 4, 17):
+            with self.subTest(ingress_time=ingress_time):
+                clock = [0]
+                probes = []
+
+                def advance(seconds):
+                    clock[0] += seconds
+
+                self.state.update(ready=self.ready, ingress=lambda: advance(ingress_time),
+                                  compose=lambda *a, **kw: probes.append(clock[0]))
+                with patch('time.monotonic', lambda: clock[0]), patch('time.sleep', advance):
+                    self.state['check_switch'](self.new, ['shop'], '-green')
+                self.assertEqual(probes, [ingress_time, ingress_time + 1, max(15, ingress_time + 2)])
+
+    @patch('time.sleep', return_value=None)
+    def test_failed_green_ingress_restores_primary_before_cleanup(self, _sleep):
+        routes = []
+
+        def probe():
+            routes.append(self.state['ACTIVE'].exists())
+            if routes[-1]:
+                raise RuntimeError('green ingress failed')
+
+        self.state.update(ingress=probe, start=lambda *_: None)
+        with self.assertRaisesRegex(RuntimeError, 'green ingress failed'):
+            self.deploy(self.old)
+        self.assertEqual(routes, [False, True, False])
+        self.assertEqual((self.app / 'current').resolve(), self.old)
+        self.assertEqual(list((self.app / 'routing').iterdir()), [])
 
     def test_infrastructure_and_settings_drift_refused_before_start(self):
         for file in (self.pins, self.new / 'caddy/Caddyfile', self.new / 'docker-compose.prod.yml'):
