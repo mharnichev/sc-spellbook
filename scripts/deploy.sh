@@ -176,16 +176,18 @@ if [[ "${REQUIRED_SCOPE}" == blue-green ]]; then
 fi
 if [[ "${REQUIRED_SCOPE}" == edge-runtime ]]; then
   mkdir -p "${APP_DIR}/routing"
-  # The single-process Prometheus listener must not be shared by two workers.
+  # Validate the loopback exporter before switching workers.
   compose config --format json | python3 -c '
 import json, sys
 env = json.load(sys.stdin)["services"]["backend"]["environment"]
-if env.get("API_METRICS_PORT"):
-    sys.exit("API_METRICS_PORT is incompatible with multiple API workers")
+port = env.get("API_METRICS_PORT")
+if port and port != "9299":
+    sys.exit("API_METRICS_PORT must match the installed loopback probe on 9299")
 '
   compose exec -T backend python -m app.core.migration_readiness
   # Install the compatible BE image before changing the scheduler role.
   compose exec -T backend test -f /app/app/scheduler.py
+  compose exec -T backend test -f /app/app/metrics_runtime.py
   python3 -B scripts/blue-green.py "${PREVIOUS_RELEASE}"
   exit 0
 elif [[ "${BACKEND_CHANGED}" == true ]]; then

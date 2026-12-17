@@ -15,8 +15,10 @@ API with scheduling disabled, then replaces the old reminder loop with a
 single supervised process. No PostgreSQL restart or migration is involved.
 
 - Verify free memory for two API processes and their separate SQL pools.
-  Check the combined connection budget against PostgreSQL. API_METRICS_PORT
-  must be unset. The current Prometheus listener is single process.
+  Check the combined connection budget against PostgreSQL. With API_METRICS_PORT=9299
+  the Uvicorn supervisor serves a single loopback endpoint. Each API slot has
+  private worker metrics. Only the scheduler writes the shared job_metrics
+  volume. Verify the combined series with monitoring/api_probe.py.
 - Both Uvicorn processes serve HTTP only. Keep exactly one
   `booking-sms-reminders` service outside the API slots. It runs all enabled
   jobs including booking reminders. Keep its existing writer name in the

@@ -216,6 +216,7 @@ services:
     expose:
       - "8000"
     volumes:
+      - job_metrics:/run/soulcuts-job-metrics:ro
       - /opt/soulcuts/data/uploads:/app/data/uploads
       - type: bind
         source: /opt/soulcuts/data/sentry-incidents
@@ -244,9 +245,11 @@ services:
       <<: *backend-environment
       BACKGROUND_WORKERS_ENABLED: "true"
       API_WORKERS: "1"
+      PROMETHEUS_MULTIPROC_DIR: /run/soulcuts-job-metrics
     command: ["python", "-m", "app.scheduler"]
     entrypoint: []
     volumes:
+      - job_metrics:/run/soulcuts-job-metrics
       - /opt/soulcuts/data/uploads:/app/data/uploads
       - type: bind
         source: /opt/soulcuts/data/sentry-incidents
@@ -339,3 +342,4 @@ volumes:
   shop_green:
   blog_green:
   admin_green:
+  job_metrics:
