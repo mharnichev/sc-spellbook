@@ -56,7 +56,7 @@ jobs:
             bash -n "$script"
           done
           sh -n examples/backend/start.sh examples/backend/start-production.sh
-          python3 -B -m unittest discover -s tests -v
+          python3 -B scripts/run-infra-tests.py
 
       - name: Validate Docker Compose
         run: docker compose --env-file versions/production.env -f docker-compose.prod.yml config -q
