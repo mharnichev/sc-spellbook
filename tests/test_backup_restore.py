@@ -3,14 +3,20 @@ import os
 import shutil
 from pathlib import Path
 import subprocess
+import sys
 import tarfile
 import tempfile
 import unittest
 
 
 ROOT = Path(__file__).resolve().parents[1]
-DOCKER_STUB = '''#!/usr/bin/env python3
-import hashlib, json, os, sys
+DOCKER_STUB = '''
+import json, os, sys
+
+def digest(value):
+    import hashlib
+    return hashlib.sha256(value.encode()).hexdigest()
+
 args = sys.argv[1:]
 with open(os.environ["DOCKER_CALLS"], "a") as out:
     out.write(json.dumps(args) + "\\n")
@@ -44,8 +50,6 @@ if os.environ.get('EXPECT_SHOP_INGRESS_LITERALS') and ('pull' in args or 'up' in
     refs = json.loads(os.environ['TEST_IMAGE_REFS'])
     assert os.environ.get('SHOP_IMAGE') == refs['shop']
     assert os.environ.get('CADDY_IMAGE') == refs['caddy']
-services = ['backend', 'booking-sms-reminders', 'shop', 'admin-app', 'public-site', 'blog', 'caddy', 'postgres']
-container_ids = {hashlib.sha256(name.encode()).hexdigest(): name for name in services}
 if args[:1] == ['run'] and args[-1] == 'import os; print(os.geteuid())':
     print(os.geteuid()); sys.exit(0)
 if args[:1] == ['run'] and args[-1] == '--runtime-store':
@@ -53,11 +57,13 @@ if args[:1] == ['run'] and args[-1] == '--runtime-store':
 if args[:2] == ['image', 'inspect']:
     if os.environ.get('FAIL_IMAGE_LOOKUP'):
         print('PRIVATE_TEST_SENTINEL', file=sys.stderr); sys.exit(1)
-    print('sha256:' + hashlib.sha256(args[-1].encode()).hexdigest()); sys.exit(0)
+    print('sha256:' + digest(args[-1])); sys.exit(0)
 if args[:1] == ['inspect'] and any('com.docker.compose.service' in arg for arg in args):
+    services = ['backend', 'booking-sms-reminders', 'shop', 'admin-app', 'public-site', 'blog', 'caddy', 'postgres']
+    container_ids = {digest(name): name for name in services}
     service = container_ids[args[-1]]
     refs = json.loads(os.environ['TEST_IMAGE_REFS'])
-    image_id = 'sha256:' + hashlib.sha256(refs[service].encode()).hexdigest()
+    image_id = 'sha256:' + digest(refs[service])
     if os.environ.get('FAIL_IMAGE_SERVICE') == service:
         image_id = 'sha256:' + '0' * 64
     print(image_id + '|true|' + service + '|soulcuts'); sys.exit(0)
@@ -87,7 +93,7 @@ if "ps" in args:
     if os.environ.get("FAIL_PS"):
         sys.exit(1)
     stopped = os.path.exists(os.environ["DOCKER_CALLS"] + ".stopped")
-    print(hashlib.sha256(args[-1].encode()).hexdigest() if "-q" in args else "" if stopped else os.environ.get("RUNNING_WRITERS", "backend\\nbooking-sms-reminders"))
+    print(digest(args[-1]) if "-q" in args else "" if stopped else os.environ.get("RUNNING_WRITERS", "backend\\nbooking-sms-reminders"))
 if "inspect" in args:
     if any("RestartCount" in arg for arg in args):
         print("running 2026-10-19T00:00:00Z 0"); sys.exit(0)
@@ -119,7 +125,8 @@ class BackupRestoreTests(unittest.TestCase):
         binary = self.path / "bin"
         binary.mkdir()
         docker = binary / "docker"
-        docker.write_text(DOCKER_STUB)
+        # The CLI stub runs hundreds of times and uses only the standard library.
+        docker.write_text(f"#!{sys.executable} -S\n{DOCKER_STUB}")
         docker.chmod(0o755)
         self.calls = self.path / "calls.jsonl"
         self.env.update(PATH=f"{binary}:{os.environ['PATH']}", DOCKER_CALLS=str(self.calls))
