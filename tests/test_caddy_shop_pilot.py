@@ -92,6 +92,7 @@ http://:{port} {{
             self.assertEqual(response.stdout, 'fixture')
             self.assertIn('Cache-Control: public, no-cache', response.stderr)
             if not path.endswith('.json'):
+                self.assertIn('Cache-Control: public, no-cache, no-transform', response.stderr)
                 self.assertIn('Content-Security-Policy:', response.stderr)
                 self.assertIn('Last-Modified:', response.stderr)
         for path in ('/shop/_nuxt/12345678.js', '/shop/_nuxt/abcdefgh.js',

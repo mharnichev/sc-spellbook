@@ -78,7 +78,7 @@ if [[ -f "${ROOT_DIR}/versions/deploy.scope" ]]; then
 fi
 if [[ "${REQUIRED_SCOPE}" == blue-green ]]; then
   unset PUBLIC_SITE_IMAGE BLOG_IMAGE ADMIN_APP_IMAGE SHOP_IMAGE CADDY_IMAGE POSTGRES_IMAGE
-elif [[ "${REQUIRED_SCOPE}" == edge-runtime ]]; then
+elif [[ "${REQUIRED_SCOPE}" == edge-runtime || "${REQUIRED_SCOPE}" == caddy-only ]]; then
   unset PUBLIC_SITE_IMAGE BLOG_IMAGE ADMIN_APP_IMAGE SHOP_IMAGE CADDY_IMAGE POSTGRES_IMAGE
   cmp -s "${PREVIOUS_RELEASE}/versions/production.env" "${ENV_FILE}" || {
     echo 'Runtime-only release requires unchanged image pins and application settings.' >&2
@@ -170,6 +170,21 @@ compose config -q
 python3 "${ROOT_DIR}/scripts/verify-deployed-images.py" --pins-only
 python3 "${ROOT_DIR}/scripts/check-ingress-network.py" "${PROJECT_NAME}_api_ingress"
 export APP_DIR COMPOSE_PROJECT_NAME="${PROJECT_NAME}"
+if [[ "${REQUIRED_SCOPE}" == caddy-only ]]; then
+  cmp -s "${PREVIOUS_RELEASE}/docker-compose.prod.yml" "${COMPOSE_FILE}" || {
+    echo 'Caddy-only release requires unchanged Compose configuration.' >&2
+    exit 1
+  }
+  compose exec -T caddy caddy validate --config - --adapter caddyfile < caddy/Caddyfile
+  if ! compose up -d --no-deps --pull never --wait --wait-timeout 90 caddy ||
+     ! bash scripts/verify-release-runtime.sh "${ROOT_DIR}"; then
+    docker compose --project-name "${PROJECT_NAME}" --env-file "${PREVIOUS_RELEASE}/versions/production.env" \
+      -f "${PREVIOUS_RELEASE}/docker-compose.prod.yml" up -d --no-deps --pull never --wait --wait-timeout 90 caddy
+    exit 1
+  fi
+  ln -sfn "${ROOT_DIR}" "${CURRENT_LINK}"
+  exit 0
+fi
 if [[ "${REQUIRED_SCOPE}" == blue-green ]]; then
   python3 -B scripts/blue-green.py "${PREVIOUS_RELEASE}"
   exit 0
