@@ -134,14 +134,14 @@ class CutoverTests(unittest.TestCase):
             subprocess.run([docker, 'stop', '--time', '5', container],
                            capture_output=True, text=True, timeout=15)
 
-    def test_schema_pair_targets_catalog_revision_after_category_redirects(self):
+    def test_schema_pair_targets_catalog_copy_after_cache_revision(self):
         result = subprocess.run(
             [sys.executable, str(SCRIPT), 'schema-pair'], capture_output=True, text=True,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             result.stdout.strip(),
-            '0190_category_redirect_forms 0191_catalog_cache_revision',
+            '0191_catalog_cache_revision 0192_catalog_copy',
         )
 
     def test_flag_edit_preserves_every_other_byte(self):
