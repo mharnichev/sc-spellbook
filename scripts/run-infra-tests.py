@@ -1,7 +1,7 @@
 """Run independent backup scenarios alongside the rest of the infra checks."""
+from concurrent.futures import ThreadPoolExecutor
 import subprocess
 import sys
-import tempfile
 import unittest
 
 
@@ -13,34 +13,33 @@ def cases(suite):
             yield test
 
 
+def run_backup(names):
+    command = [sys.executable, "-B", "-m", "unittest", "-v", *names]
+    return subprocess.run(command, cwd="tests", stderr=subprocess.PIPE, text=True)
+
+
 def main():
     suite = unittest.defaultTestLoader.discover("tests")
     local = unittest.TestSuite()
-    worker = []
-    backup_count = 0
+    backup = []
     for test in cases(suite):
-        # Each backup method owns its synthetic deployment. Two thirds of
-        # these tests take about as long as the remaining suite.
-        # Leave other fixtures (including Docker integration) together.
+        # Each backup method owns its synthetic deployment. Keep real Docker
+        # integration and all other fixtures together in the main process.
         if test.id().startswith("test_backup_restore.BackupRestoreTests."):
-            use_worker = backup_count % 3 != 0
-            backup_count += 1
-            if use_worker:
-                worker.append(test.id())
-                continue
-        local.addTest(test)
+            backup.append(test.id())
+        else:
+            local.addTest(test)
 
-    if not worker or not local.countTestCases():
+    if not backup or not local.countTestCases():
         raise SystemExit("Expected both backup scenarios and infrastructure tests")
-    command = [sys.executable, "-B", "-m", "unittest", "-v", *worker]
-    with tempfile.TemporaryFile(mode="w+") as log, subprocess.Popen(
-        command, cwd="tests", stderr=log
-    ) as process:
-        result = unittest.TextTestRunner(verbosity=2).run(local)
-        status = process.wait()
-        log.seek(0)
-        sys.stderr.write(log.read())
-        return status != 0 or not result.wasSuccessful()
+    with ThreadPoolExecutor(max_workers=2) as pool:
+        workers = [pool.submit(run_backup, names) for names in (backup[::2], backup[1::2]) if names]
+        failed = not unittest.TextTestRunner(verbosity=2).run(local).wasSuccessful()
+        for worker in workers:
+            result = worker.result()
+            sys.stderr.write(result.stderr)
+            failed |= result.returncode != 0
+    return failed
 
 
 if __name__ == "__main__":
