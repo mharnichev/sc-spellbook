@@ -23,7 +23,7 @@ def release_only(base):
     changes = set(git('diff', '--name-only', '-z', '--no-renames', base, 'HEAD').decode().split('\0')[:-1])
     if PINS not in changes or changes - {PINS, SCOPE}:
         return False
-    if any((ROOT / path).is_symlink() for path in changes):
+    if any(not (ROOT / path).is_file() or (ROOT / path).is_symlink() for path in changes):
         return False
     if (ROOT / SCOPE).read_text().strip() != 'blue-green':
         return False
