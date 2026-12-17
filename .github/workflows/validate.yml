@@ -36,10 +36,10 @@ jobs:
         with:
           python-version: '3.12'
 
-      - name: Check release scope against the PR base
+      - name: Check release scope against the previous base
         id: scope
         env:
-          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          BASE_SHA: ${{ github.event_name == 'push' && github.event.before || github.event.pull_request.base.sha }}
         run: python3 -B scripts/validate-release-scope.py
 
       - name: Verify Blue/Green image release

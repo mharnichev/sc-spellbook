@@ -1,4 +1,4 @@
-"""Limit PR checks to Blue/Green only for digest updates in existing repositories."""
+"""Use targeted Blue/Green checks only for app image updates on PRs and main."""
 import os
 from pathlib import Path
 import re
@@ -51,6 +51,6 @@ def release_only(base):
 
 
 if __name__ == '__main__':
-    quick = release_only(os.environ.get('PR_BASE', ''))
+    quick = release_only(os.environ.get('BASE_SHA', ''))
     with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
         print(f'release_only={str(quick).lower()}', file=output)
