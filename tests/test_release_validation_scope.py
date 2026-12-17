@@ -51,3 +51,5 @@ class ReleaseValidationScopeTests(unittest.TestCase):
                 files.pop()
                 scope.write_text('backend-only')
                 self.assertFalse(check(base))
+                scope.unlink()
+                self.assertFalse(check(base))

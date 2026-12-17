@@ -4,6 +4,14 @@ on:
   push:
     branches:
       - main
+    # Validation still runs on main. These files alone do not change a release.
+    paths-ignore:
+      - .github/workflows/validate.yml
+      - .github/workflows/deploy-production.yml
+      - scripts/validate-release-scope.py
+      - scripts/run-infra-tests.py
+      - tests/**
+      - README.md
   workflow_dispatch:
 
 permissions:

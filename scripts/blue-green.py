@@ -45,7 +45,7 @@ def plan(old):
     return [s for s in PATHS if before[IMAGES['SERVICES'][s]] != after[IMAGES['SERVICES'][s]]]
 
 
-def ready(root, services, suffix=''):
+def ready(root, services, suffix='', drain_until=0):
     # Probe the candidate directly from the ingress network before publishing it.
     urls = []
     for service in services:
@@ -55,11 +55,14 @@ def ready(root, services, suffix=''):
             urls.append(f'http://{host}:8000/api/v1/public/health')
         port = 8000 if service == 'backend' else 3000
         urls.append(f'http://{host}:{port}{PATHS[service]}')
-    for _ in range(3):
+    for attempt in range(3):
+        if attempt:
+            # Keep probes spaced and always verify again after the drain window.
+            delay = max(1, drain_until - time.monotonic()) if attempt == 2 else 1
+            time.sleep(delay)
         compose(root, 'exec', '-T', 'caddy', 'sh', '-ec',
                 'for url do wget -Y off -T 6 -qO /dev/null "$url" || exit 1; done',
                 'probe', *urls, timeout=45)
-        time.sleep(1)
 
 
 def verify(root):
@@ -82,6 +85,14 @@ def ingress():
                                  f'https://{host}{path}'], check=True, stdout=subprocess.PIPE, text=True)
         if result.stdout != '200':
             raise RuntimeError(f'Ingress failed for {host}{path}: {result.stdout}')
+
+
+def check_switch(root, changed, suffix=''):
+    # Routing already changed. Count TLS and readiness checks toward the grace
+    # period, never infer completion from an idle socket or a successful probe.
+    deadline = time.monotonic() + 15
+    ingress()
+    ready(root, changed, suffix, deadline)
 
 
 def cleanup(root, changed):
@@ -118,9 +129,7 @@ def deploy(old):
         if initial:
             start(ROOT, ['caddy'])
         print('Green serving', *changed, flush=True)
-        ingress()
-        time.sleep(15)
-        ready(ROOT, changed, '-green')
+        check_switch(ROOT, changed, '-green')
     except Exception:
         if ACTIVE.exists():
             if initial:
@@ -147,9 +156,7 @@ def deploy(old):
         verify(ROOT)
         ACTIVE.rename(PENDING)
         print('Primary serving', *changed, flush=True)
-        ingress()
-        time.sleep(15)
-        ready(ROOT, changed)
+        check_switch(ROOT, changed)
     except Exception:
         if PENDING.exists():
             PENDING.rename(ACTIVE)

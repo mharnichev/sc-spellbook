@@ -1,4 +1,4 @@
-"""Limit PR checks to Blue/Green only for digest updates in existing repositories."""
+"""Use targeted Blue/Green checks only for app image updates on PRs and main."""
 import os
 from pathlib import Path
 import re
@@ -23,7 +23,7 @@ def release_only(base):
     changes = set(git('diff', '--name-only', '-z', '--no-renames', base, 'HEAD').decode().split('\0')[:-1])
     if PINS not in changes or changes - {PINS, SCOPE}:
         return False
-    if any((ROOT / path).is_symlink() for path in changes):
+    if any(not (ROOT / path).is_file() or (ROOT / path).is_symlink() for path in changes):
         return False
     if (ROOT / SCOPE).read_text().strip() != 'blue-green':
         return False
@@ -51,6 +51,6 @@ def release_only(base):
 
 
 if __name__ == '__main__':
-    quick = release_only(os.environ.get('PR_BASE', ''))
+    quick = release_only(os.environ.get('BASE_SHA', ''))
     with open(os.environ['GITHUB_OUTPUT'], 'a') as output:
         print(f'release_only={str(quick).lower()}', file=output)
