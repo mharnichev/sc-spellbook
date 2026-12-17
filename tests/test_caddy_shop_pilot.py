@@ -47,21 +47,13 @@ http://:{port} {{
 """
         path = Path(cls.temp.name) / 'Caddyfile'
         path.write_text(source)
-        public = Path(cls.temp.name) / 'public'
-        for file in ('site/current/about/index.html', 'blog/current/blog/index.html',
-                     'shop/current/shop/_nuxt/12345678.js', 'shop/previous/shop/_nuxt/abcdefgh.js',
-                     'shop/current/shop/_nuxt/builds/latest.json', 'admin/current/manifest.webmanifest',
-                     'media/products/test/900-' + 'a' * 64 + '.webp', 'media/products/test/private.txt'):
-            target = public / file
-            target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text('fixture')
         caddy_image = os.environ.get(
             'CADDY_TEST_IMAGE',
             'caddy@sha256:af32e97399febea808609119bb21544d0265c58a02836576e32a2d082c262c17',
         )
         subprocess.run(['docker', 'run', '-d', '--rm', '--pull=never', '--network', 'none', '--name', cls.name,
                         '-e', 'ACME_EMAIL=admin@soulcuts.com.ua', '-v', f'{path}:/etc/caddy/Caddyfile:ro',
-                        '-v', f'{public}:/srv:ro', caddy_image, 'caddy', 'run', '--config', '/etc/caddy/Caddyfile', '--adapter', 'caddyfile'],
+                        caddy_image, 'caddy', 'run', '--config', '/etc/caddy/Caddyfile', '--adapter', 'caddyfile'],
                        check=True, capture_output=True)
         cls.addClassCleanup(cls.cleanup)
         for _ in range(30):
@@ -85,25 +77,6 @@ http://:{port} {{
         if body is not None:
             command.extend(['--post-data', body])
         return subprocess.run(command + ['http://127.0.0.1:18080' + path], capture_output=True, text=True, check=check)
-
-    def test_public_files_are_scoped_and_cacheable(self):
-        for path in ('/about', '/blog/', '/shop/_nuxt/builds/latest.json'):
-            response = self.request(path)
-            self.assertEqual(response.stdout, 'fixture')
-            self.assertIn('Cache-Control: public, no-cache', response.stderr)
-            if not path.endswith('.json'):
-                self.assertIn('Content-Security-Policy:', response.stderr)
-                self.assertIn('Last-Modified:', response.stderr)
-        for path in ('/shop/_nuxt/12345678.js', '/shop/_nuxt/abcdefgh.js',
-                     '/media/products/test/900-' + 'a' * 64 + '.webp'):
-            response = self.request(path)
-            self.assertEqual(response.stdout, 'fixture')
-            self.assertIn('max-age=31536000, immutable', response.stderr)
-        self.assertEqual(self.request('/manifest.webmanifest', 'admin.soulcuts.com.ua').stdout, 'fixture')
-        for path in ('/media/products/test/private.txt', '/media/barbers/test.webp?width=160',
-                     '/manifest.webmanifest', '/about/other'):
-            self.assertIn('public-site|', self.request(path).stdout)
-        self.assertIn('public-site|', self.request('/about', body='x').stdout)
 
     def test_shop_and_blog_prefixes_not_stripped(self):
         for path, upstream in [('/en/shop/', 'shop'), ('/en/blog/posts/story', 'blog'),

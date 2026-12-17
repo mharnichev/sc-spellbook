@@ -28,34 +28,6 @@ http://127.0.0.1:8080 {
 	>Referrer-Policy "no-referrer"
 }
 
-# Only the host release script can change the active directory.
-(slot) {
-	@{args[0]}_green file {
-		root /routing
-		try_files /active/{args[1]}
-	}
-	vars {
-		{args[0]} {args[2]}
-		{args[0]}_dir {args[0]}
-	}
-	vars @{args[0]}_green {
-		{args[0]} {args[3]}
-		{args[0]}_dir {args[0]}-green
-	}
-}
-
-# Docker-only SSR requests must follow the same switch as browser traffic.
-http://:8000 {
-	import slot api backend api-ingress-backend:8000 api-ingress-green:8000
-	import slot blog blog blog:3000 blog-green:3000
-	import slot shop shop shop:3000 shop-green:3000
-	@blog_manifest path /blog/sitemap-manifest.json
-	@shop_manifest path /shop/sitemap-manifest.json
-	reverse_proxy @blog_manifest {vars.blog}
-	reverse_proxy @shop_manifest {vars.shop}
-	reverse_proxy /api/v1/* {vars.api}
-}
-
 (direct_api) {
 	@private_api not {
 		host soulcuts.com.ua api.soulcuts.com.ua
@@ -67,100 +39,12 @@ http://:8000 {
 	header @private_api {
 		import private_response
 	}
-	reverse_proxy {vars.api} {
+	reverse_proxy api-ingress-backend:8000 {
 		import origin_transport
 		header_up X-Forwarded-For {client_ip}
 		header_up -CF-Connecting-IP
 		header_up -X-Real-IP
 		header_up -Forwarded
-	}
-}
-
-# Match existing build artifacts only. Missing files and dynamic routes
-# continue through their original application (including its 404 policy).
-(public_files) {
-	# A tab opened before a release can still request its lazy chunks.
-	@{args[0]}_hashed {
-		method GET HEAD
-		path_regexp {args[0]}_hashed "^{args[2]}_nuxt/([^/]+\.)?[a-zA-Z0-9_-]{8,}\.(js|css|wasm|ico|woff2?|png|webp|avif|jpe?g|svg|mp4|webm)$"
-		file {
-			root /srv
-			try_files /{args[0]}/current{path} /{args[0]}/previous{path} /{args[0]}-green/current{path}
-		}
-	}
-	handle @{args[0]}_hashed {
-		header Cache-Control "public, max-age=31536000, immutable"
-		rewrite * {file_match.relative}
-		file_server {
-			root /srv
-		}
-	}
-	@{args[0]}_file {
-		method GET HEAD
-		path_regexp {args[0]}_file {args[1]}
-		file {
-			root /srv/{vars.{args[0]}_dir}/current
-			try_files {path}
-		}
-	}
-	handle @{args[0]}_file {
-		route {
-			header Cache-Control "public, max-age=3600"
-			@{args[0]}_mutable path */latest.json */_payload.json *.webmanifest
-			header @{args[0]}_mutable Cache-Control "public, no-cache"
-			file_server {
-				root /srv/{vars.{args[0]}_dir}/current
-			}
-		}
-	}
-}
-
-(site_html) {
-	@site_html {
-		method GET HEAD
-		path_regexp site_html ^/(en/)?(about|blog-faq|terms|careers|contacts|znyzhka-dlia-zsu)$
-		file {
-			root /srv/{vars.site_dir}/current
-			try_files {path}/index.html
-		}
-	}
-	handle @site_html {
-		header {
-			Cache-Control "public, no-cache"
-			Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://googletagmanager.com https://tagmanager.google.com https://www.google-analytics.com https://ssl.google-analytics.com https://tagassistant.google.com https://static.hotjar.com https://script.hotjar.com; script-src-elem 'self' 'unsafe-inline' https://www.googletagmanager.com https://googletagmanager.com https://tagmanager.google.com https://www.google-analytics.com https://ssl.google-analytics.com https://tagassistant.google.com https://static.hotjar.com https://script.hotjar.com; style-src 'self' 'unsafe-inline' https://static.hotjar.com https://script.hotjar.com; img-src 'self' data: blob: https: https://www.googletagmanager.com https://googletagmanager.com https://tagmanager.google.com https://www.google-analytics.com https://ssl.google-analytics.com https://stats.g.doubleclick.net https://static.hotjar.com https://script.hotjar.com https://survey-images.hotjar.com; font-src 'self' data: https://script.hotjar.com; connect-src 'self' https://soulcuts.com.ua https://www.googletagmanager.com https://googletagmanager.com https://tagmanager.google.com https://www.google-analytics.com https://*.google-analytics.com https://ssl.google-analytics.com https://analytics.google.com https://www.google.com https://stats.g.doubleclick.net https://tagassistant.google.com https://*.hotjar.com https://*.hotjar.io wss://*.hotjar.com; media-src 'self' https:; frame-src https://www.googletagmanager.com https://googletagmanager.com https://tagassistant.google.com https://www.soulcuts.com.ua; worker-src 'self' blob:; manifest-src 'self'"
-			Referrer-Policy "strict-origin-when-cross-origin"
-			Permissions-Policy "accelerometer=(), autoplay=(), camera=(), display-capture=(), encrypted-media=(), fullscreen=(self), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
-			Cross-Origin-Opener-Policy "same-origin"
-		}
-		rewrite * {file_match.relative}
-		file_server {
-			root /srv/{vars.site_dir}/current
-			disable_canonical_uris
-		}
-	}
-}
-
-(blog_html) {
-	@blog_html {
-		method GET HEAD
-		path_regexp blog_html ^/(en/)?blog/((about|contacts|terms)|posts/(barbering-in-the-museum|history-of-idem-na-bukvy))?$
-		file {
-			root /srv/{vars.blog_dir}/current
-			try_files {path}/index.html
-		}
-	}
-	handle @blog_html {
-		header {
-			Cache-Control "public, no-cache"
-			Content-Security-Policy "default-src 'self'; base-uri 'self'; object-src 'none'; frame-ancestors 'none'; form-action 'self'; script-src 'self' 'unsafe-inline' https://www.googletagmanager.com https://googletagmanager.com https://tagmanager.google.com https://www.google-analytics.com https://ssl.google-analytics.com; script-src-elem 'self' 'unsafe-inline' https://www.googletagmanager.com https://googletagmanager.com https://tagmanager.google.com https://www.google-analytics.com https://ssl.google-analytics.com; style-src 'self' 'unsafe-inline'; img-src 'self' data: blob: https: https://www.googletagmanager.com https://googletagmanager.com https://tagmanager.google.com https://www.google-analytics.com https://ssl.google-analytics.com https://stats.g.doubleclick.net; font-src 'self' data:; connect-src 'self' https://api.soulcuts.com.ua https://www.googletagmanager.com https://googletagmanager.com https://tagmanager.google.com https://www.google-analytics.com https://*.google-analytics.com https://ssl.google-analytics.com https://analytics.google.com https://www.google.com https://stats.g.doubleclick.net; media-src 'self' https:; worker-src 'self' blob:; manifest-src 'self'"
-			Referrer-Policy "strict-origin-when-cross-origin"
-			Permissions-Policy "accelerometer=(), autoplay=(), camera=(), display-capture=(), encrypted-media=(), fullscreen=(self), geolocation=(), gyroscope=(), magnetometer=(), microphone=(), payment=(), usb=()"
-		}
-		rewrite * {file_match.relative}
-		file_server {
-			root /srv/{vars.blog_dir}/current
-			disable_canonical_uris
-		}
 	}
 }
 
@@ -174,14 +58,13 @@ http://:8000 {
 }
 
 www.soulcuts.com.ua {
-	import slot site public-site public-site:3000 public-site-green:3000
 	header {
 		Strict-Transport-Security "max-age=31536000; includeSubDomains"
 		X-Content-Type-Options "nosniff"
 		-Server
 	}
 	handle /support-widget {
-		reverse_proxy {vars.site} {
+		reverse_proxy public-site:3000 {
 			import origin_transport
 			header_down -X-Frame-Options
 		}
@@ -193,36 +76,7 @@ www.soulcuts.com.ua {
 }
 
 soulcuts.com.ua {
-	import slot site public-site public-site:3000 public-site-green:3000
-	import slot shop shop shop:3000 shop-green:3000
-	import slot blog blog blog:3000 blog-green:3000
-	import slot api backend api-ingress-backend:8000 api-ingress-green:8000
 	import security_headers
-
-	@uploaded {
-		method GET HEAD
-		path_regexp uploaded ^/media/(products|images)/([a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+\.(webp|jpe?g|png|avif|gif)$
-		file {
-			root /srv
-			try_files {path}
-		}
-	}
-	handle @uploaded {
-		route {
-			header Content-Security-Policy "sandbox; default-src 'none'; frame-ancestors 'none'"
-			header Cache-Control "public, max-age=3600"
-			@digest path_regexp digest "^/media/products/([a-zA-Z0-9_-]+/)*([0-9]+-)?[a-f0-9]{64}\.webp$"
-			header @digest Cache-Control "public, max-age=31536000, immutable"
-			file_server {
-				root /srv
-			}
-		}
-	}
-	import site_html
-	import blog_html
-	import public_files site ^/(_nuxt/|fonts/|brand-logos/|videos/|soulcuts-bot-qr|((en/)?(about|blog-faq|terms|careers|contacts|znyzhka-dlia-zsu)/_payload))[^?]*\.(js|css|wasm|json|svg|ico|woff2?|ttf|png|webp|avif|jpe?g|mp4|webm)$ /
-	import public_files blog ^/((en/)?blog/).+\.(js|css|wasm|json|svg|ico|woff2?|ttf|png|webp|avif|jpe?g|mp4|webm)$ /blog/
-	import public_files shop ^/shop/.+\.(js|css|wasm|json|svg|ico|woff2?|ttf|png|webp|avif|jpe?g|mp4|webm)$ /shop/
 
 	respond /support-widget 404
 	# Match privateRoute in sc-fe/apps/shop/utils/shopPaths.ts.
@@ -260,7 +114,7 @@ soulcuts.com.ua {
 	redir /en/shop /en/shop/ 308
 	@shop path /shop/* /en/shop/*
 	handle @shop {
-		reverse_proxy {vars.shop} {
+		reverse_proxy shop:3000 {
 			import origin_transport
 		}
 	}
@@ -269,23 +123,20 @@ soulcuts.com.ua {
 
 	redir /en/blog /en/blog/ 308
 	@blog path /blog/* /en/blog/*
-	reverse_proxy @blog {vars.blog} {
+	reverse_proxy @blog blog:3000 {
 		import origin_transport
 	}
 
 	@private_booking path /booking /booking/* /en/booking /en/booking/*
 	header @private_booking >Referrer-Policy "no-referrer"
 
-	reverse_proxy {vars.site} {
+	reverse_proxy public-site:3000 {
 		import origin_transport
 	}
 }
 
 admin.soulcuts.com.ua {
-	import slot admin admin-app admin-app:3000 admin-app-green:3000
-	import slot api backend api-ingress-backend:8000 api-ingress-green:8000
 	import security_headers
-	import public_files admin ^/(_nuxt/|icons/|onboarding/|manifest).*\.(js|css|wasm|json|webmanifest|svg|ico|woff2?|ttf|png|webp|avif|jpe?g|mp4|webm)$ /
 	@product_media {
 		method GET HEAD
 		path /media/products/*
@@ -298,13 +149,12 @@ admin.soulcuts.com.ua {
 	handle @browser_api {
 		import direct_api
 	}
-	reverse_proxy {vars.admin} {
+	reverse_proxy admin-app:3000 {
 		import origin_transport
 	}
 }
 
 api.soulcuts.com.ua {
-	import slot api backend api-ingress-backend:8000 api-ingress-green:8000
 	import security_headers
 	import direct_api
 }

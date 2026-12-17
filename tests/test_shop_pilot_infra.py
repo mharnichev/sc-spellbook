@@ -1,6 +1,8 @@
 import importlib.util
 import json
 import os
+import signal
+import time
 from pathlib import Path
 import subprocess
 import tempfile
@@ -18,13 +20,7 @@ owner_spec.loader.exec_module(owner)
 class OwnerTests(unittest.TestCase):
     def test_latest_state_must_be_running_owner(self):
         running = 'background_workers state=running role=owner code=None'
-        standby = 'background_workers state=standby role=follower code=owner_busy'
         owner.require_owner([running])
-        with self.assertRaises(ValueError):
-            owner.require_owner([running, standby])
-        owner.require_owner([standby, running])
-        with self.assertRaises(ValueError):
-            owner.require_owner([running, 'background_workers state=lost role=owner code=lease_lost', standby])
         for lines in ([], ['private noise'], [running, 'background_workers state=failed role=owner code=worker_failed'],
                       ['background_workers state=standby role=follower code=owner_busy']):
             with self.subTest(lines=lines), self.assertRaises(ValueError):
@@ -93,16 +89,16 @@ class StartupTests(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertNotIn('uvicorn', calls)
 
-    def test_api_rejects_migration_and_unexpected_worker_count(self):
-        for override in ({'MIGRATIONS_MODE': 'apply'}, {'API_WORKERS': '3'}):
+    def test_api_rejects_migration_and_multiple_workers(self):
+        for override in ({'MIGRATIONS_MODE': 'apply'}, {'API_WORKERS': '2'}):
             result, calls = self.run_start(**override)
             self.assertNotEqual(result.returncode, 0)
             self.assertEqual(calls, '')
 
-    def test_explicit_forwarding_and_two_workers(self):
+    def test_explicit_forwarding_and_one_worker(self):
         result, calls = self.run_start()
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('--workers 2 --proxy-headers --forwarded-allow-ips 172.30.41.2', calls)
+        self.assertIn('--workers 1 --proxy-headers --forwarded-allow-ips 172.30.41.2', calls)
         self.assertNotIn('alembic', calls)
 
 
@@ -164,7 +160,7 @@ class ComposeTests(unittest.TestCase):
         public_site = services['public-site']['environment']
         self.assertEqual(
             public_site['NUXT_SITEMAP_SECTION_MANIFESTS'],
-            'http://caddy:8000/blog/sitemap-manifest.json,http://caddy:8000/shop/sitemap-manifest.json',
+            'http://blog:3000/blog/sitemap-manifest.json,http://shop:3000/shop/sitemap-manifest.json',
         )
         self.assertNotIn('NUXT_SITEMAP_EXTRA_PATHS', public_site)
 
@@ -186,7 +182,7 @@ class ComposeTests(unittest.TestCase):
 
     def test_owner_and_release_service_are_separate(self):
         api, migration = (self.config['services'][name] for name in ('backend', 'migrate'))
-        self.assertEqual(api['environment']['API_WORKERS'], '2')
+        self.assertEqual(api['environment']['API_WORKERS'], '1')
         self.assertEqual(api['environment']['MIGRATIONS_MODE'], 'check')
         self.assertEqual(api['command'], ['sh', '/app/scripts/start.sh'])
         self.assertEqual(api['stop_grace_period'], '1m30s')
@@ -232,13 +228,33 @@ class ComposeTests(unittest.TestCase):
         self.assertTrue(self.config['networks']['api_ingress']['internal'])
         self.assertNotIn('caddy', services['backend']['depends_on'])
 
-    def test_scheduler_owns_all_jobs_outside_http_workers(self):
-        services = self.config['services']
-        jobs = services['booking-sms-reminders']
-        self.assertEqual(jobs['command'], ['python', '-m', 'app.scheduler'])
-        self.assertNotIn('backend', jobs['depends_on'])
-        self.assertEqual(jobs['environment'], dict(services['backend']['environment'],
-                         API_WORKERS='1', BACKGROUND_WORKERS_ENABLED='true'))
+    def test_reminder_term_drains_current_child_without_next_iteration(self):
+        # `compose config` re-escapes dollars for round-trip serialization;
+        # the container command receives a single dollar after Compose expansion.
+        command = [part.replace('$$', '$') for part in self.config['services']['booking-sms-reminders']['command']]
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            child = root / 'python'
+            child.write_text('#!/bin/sh\nprintf started >> "$EVENTS"\nsleep 0.3\nprintf completed >> "$EVENTS"\n')
+            child.chmod(0o755)
+            env = {**os.environ, 'PATH': f'{root}:{os.environ["PATH"]}', 'EVENTS': str(root / 'events')}
+            process = subprocess.Popen(command, env=env, stdout=subprocess.PIPE, stderr=subprocess.PIPE)
+            try:
+                for _ in range(100):
+                    if (root / 'events').exists():
+                        break
+                    time.sleep(0.01)
+                self.assertTrue((root / 'events').exists())
+                process.send_signal(signal.SIGTERM)
+                time.sleep(0.05)
+                self.assertIsNone(process.poll(), 'Reminder shell exited before its in-flight child drained')
+                stdout, stderr = process.communicate(timeout=3)
+                self.assertEqual(process.returncode, 0, stderr)
+                self.assertEqual((root / 'events').read_text(), 'startedcompleted')
+            finally:
+                if process.poll() is None:
+                    process.kill()
+                process.communicate()
 
     def test_public_checkout_is_open_and_other_provider_switches_fail_closed(self):
         self.assertEqual(self.config['services']['admin-app']['environment']['NUXT_PUBLIC_API_BASE'], '/api/v1')
@@ -249,12 +265,12 @@ class ComposeTests(unittest.TestCase):
         for key in keys + ['PROVIDER_SANDBOX_ENABLED', 'SANDBOX_PROVIDER_NETWORK_ENABLED',
                            'NP_MOCK_SHIPMENTS_ENABLED', 'LOCAL_SALES_SIMULATION_ENABLED', 'NP_TRACKING_ENABLED']:
             self.assertEqual(api[key], 'false', key)
-        self.assertEqual(api['BACKGROUND_WORKERS_ENABLED'], 'false')
+        self.assertEqual(api['BACKGROUND_WORKERS_ENABLED'], 'true')
         self.assertEqual(api['CAMPAIGN_RUN_SCHEDULER_ENABLED'], 'true')
         self.assertEqual(api['SMS_QUEUE_WORKER_ENABLED'], 'true')
         shop = self.config['services']['shop']['environment']
         self.assertEqual(shop['NUXT_PUBLIC_API_BASE'], '/api/v1')
-        self.assertEqual(shop['NUXT_API_BASE'], 'http://caddy:8000/api/v1')
+        self.assertEqual(shop['NUXT_API_BASE'], 'http://backend:8000/api/v1')
         self.assertEqual(shop['NUXT_APP_BASE_URL'], '/')
         self.assertEqual(shop['NUXT_PUBLIC_DOBRODESK_ENABLED'], 'false')
 

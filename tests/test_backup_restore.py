@@ -14,9 +14,6 @@ import hashlib, json, os, sys
 args = sys.argv[1:]
 with open(os.environ["DOCKER_CALLS"], "a") as out:
     out.write(json.dumps(args) + "\\n")
-if args[-3:] == ['config', '--format', 'json']:
-    print(json.dumps({'services': {'backend': {'environment': {'API_METRICS_PORT': os.getenv('TEST_METRICS')}}}}))
-    sys.exit(0)
 if os.environ.get('EXPECT_ADMIN_LITERAL') and ('pull' in args or 'up' in args):
     assert args[-1] == 'admin-app'
     assert os.environ.get('ADMIN_APP_IMAGE') == json.loads(os.environ['TEST_IMAGE_REFS'])['admin-app']
@@ -366,24 +363,6 @@ if mode=='accepted' and os.environ.get('CUTOVER_RESUMED')!='1' and not Path(os.e
         self.assertFalse(any('stop' in call or 'run' in call for call in self.operations()))
         self.assertFalse((self.path / 'backend-recovery-required').exists())
         self.assertEqual((self.path / 'current').resolve(), self.previous.resolve())
-
-    def test_edge_runtime_guards_and_service_boundaries(self):
-        self.prepare_deploy()
-        (self.release_root / 'versions/deploy.scope').write_text('edge-runtime\n')
-        self.assertNotEqual(self.run_script('deploy.sh').returncode, 0)
-        shutil.copy2(self.release_root / 'versions/production.env', self.previous / 'versions/production.env')
-        self.env['TEST_METRICS'] = '9000'
-        result = self.run_script('deploy.sh')
-        self.assertIn('API_METRICS_PORT', result.stderr)
-        self.assertFalse(any('up' in c for c in self.operations()))
-        del self.env['TEST_METRICS']
-        probe = self.release_root / 'scripts/blue-green.py'
-        probe.write_text("import sys\nfrom pathlib import Path\nassert Path(sys.argv[1]) == Path(" +
-                         repr(str(self.previous)) + ")\nprint('handoff to blue-green')\n")
-        result = self.run_script('deploy.sh')
-        self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertIn('handoff to blue-green', result.stdout)
-        self.assertFalse(any('stop' in c or 'run' in c or 'up' in c for c in self.operations()))
 
     def prepare_admin_only(self):
         self.prepare_deploy()
