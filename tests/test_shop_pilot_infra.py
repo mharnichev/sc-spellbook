@@ -127,7 +127,7 @@ class ComposeTests(unittest.TestCase):
             env[service.upper().replace('-', '_') + '_ENV_FILE'] = str(ROOT / 'env' / f'{service}.env.example')
         cls.env = env
         cls.command = ['docker', 'compose', '--env-file', str(ROOT / 'versions/production.env'),
-                       '-f', str(ROOT / 'docker-compose.prod.yml'), '--profile', 'release', 'config', '--format', 'json']
+                       '-f', str(ROOT / 'docker-compose.prod.yml'), '--profile', 'release', '--profile', 'green', 'config', '--format', 'json']
         result = subprocess.run(cls.command,
                                 env=env, capture_output=True, text=True)
         if result.returncode:
@@ -238,7 +238,12 @@ class ComposeTests(unittest.TestCase):
         self.assertEqual(jobs['command'], ['python', '-m', 'app.scheduler'])
         self.assertNotIn('backend', jobs['depends_on'])
         self.assertEqual(jobs['environment'], dict(services['backend']['environment'],
-                         API_WORKERS='1', BACKGROUND_WORKERS_ENABLED='true'))
+                         API_WORKERS='1', BACKGROUND_WORKERS_ENABLED='true',
+                         PROMETHEUS_MULTIPROC_DIR='/run/soulcuts-job-metrics'))
+        for service in ('backend', 'backend-green', 'booking-sms-reminders'):
+            mount, = [v for v in services[service]['volumes'] if v['source'] == 'job_metrics']
+            self.assertEqual(mount['target'], '/run/soulcuts-job-metrics')
+            self.assertEqual(mount.get('read_only', False), service != 'booking-sms-reminders')
 
     def test_public_checkout_is_open_and_other_provider_switches_fail_closed(self):
         self.assertEqual(self.config['services']['admin-app']['environment']['NUXT_PUBLIC_API_BASE'], '/api/v1')
