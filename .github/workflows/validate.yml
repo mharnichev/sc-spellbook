@@ -6,6 +6,9 @@ on:
     branches:
       - main
 
+permissions:
+  contents: read
+
 concurrency:
   group: infra-checks-${{ github.event.pull_request.number || github.run_id }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
@@ -23,13 +26,13 @@ jobs:
       SHOP_ENV_FILE: env/shop.env.example
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           fetch-depth: 2
           persist-credentials: false
 
       - name: Use pinned Python test runtime
-        uses: actions/setup-python@v5
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
         with:
           python-version: '3.12'
 
@@ -45,22 +48,6 @@ jobs:
           python3 -B scripts/verify-deployed-images.py --pins-only
           PYTHONPATH=tests python3 -B -m unittest test_release_validation_scope test_blue_green test_deployed_images test_shop_pilot_infra test_public_seo
 
-      - name: Validate backup and deployment safeguards
-        if: steps.scope.outputs.release_only != 'true'
-        run: |
-          pg_pin="$(sed -n 's/^POSTGRES_IMAGE=//p' versions/production.env)"
-          [[ "$pg_pin" =~ ^postgres@sha256:[0-9a-f]{64}$ ]] || exit 1
-          export CUTOVER_TEST_POSTGRES_IMAGE="mirror.gcr.io/library/$pg_pin"
-          docker pull "$CUTOVER_TEST_POSTGRES_IMAGE"
-          for script in scripts/deploy.sh scripts/restore-db.sh scripts/backup-db.sh scripts/backup-files.sh scripts/release-lock.sh scripts/verify-background-owner.sh scripts/accept-shop-pilot.sh scripts/rollback.sh scripts/run-english-backfill.sh scripts/run-shop-online-activation.sh scripts/run-shop-online-compose-recovery.sh scripts/run-shop-content-backfill.sh; do
-            bash -n "$script"
-          done
-          sh -n examples/backend/start.sh examples/backend/start-production.sh
-          python3 -B scripts/run-infra-tests.py
-
-      - name: Validate Docker Compose
-        run: docker compose --env-file versions/production.env -f docker-compose.prod.yml config -q
-
       - name: Resolve pinned monitoring images for CI
         if: steps.scope.outputs.release_only != 'true'
         run: |
@@ -71,15 +58,33 @@ jobs:
             printf '%s=mirror.gcr.io/%s\n' "$key" "${!key}" >> "$GITHUB_ENV"
           done
 
+      - name: Validate backup and deployment safeguards
+        if: steps.scope.outputs.release_only != 'true'
+        run: |
+          pg_pin="$(sed -n 's/^POSTGRES_IMAGE=//p' versions/production.env)"
+          [[ "$pg_pin" =~ ^postgres@sha256:[0-9a-f]{64}$ ]] || exit 1
+          export CUTOVER_TEST_POSTGRES_IMAGE="mirror.gcr.io/library/$pg_pin"
+          # Overlap the pinned monitoring pulls with independent PostgreSQL checks.
+          docker compose --env-file monitoring/images.env -f monitoring/compose.yml pull &
+          monitoring_pull=$!
+          docker pull "$CUTOVER_TEST_POSTGRES_IMAGE"
+          for script in scripts/deploy.sh scripts/restore-db.sh scripts/backup-db.sh scripts/backup-files.sh scripts/release-lock.sh scripts/verify-background-owner.sh scripts/accept-shop-pilot.sh scripts/rollback.sh scripts/run-english-backfill.sh scripts/run-shop-online-activation.sh scripts/run-shop-online-compose-recovery.sh scripts/run-shop-content-backfill.sh; do
+            bash -n "$script"
+          done
+          sh -n examples/backend/start.sh
+          sh -n examples/backend/start-production.sh
+          python3 -B scripts/run-infra-tests.py
+          wait "$monitoring_pull"
+
+      - name: Validate Docker Compose
+        run: docker compose --env-file versions/production.env -f docker-compose.prod.yml config -q
+
       - name: Validate isolated monitoring
         if: steps.scope.outputs.release_only != 'true'
         run: |
-          docker pull "$PROMETHEUS_IMAGE"
           python3 -m pip install --no-deps --target "$RUNNER_TEMP/probe" prometheus-client==0.23.1
           PYTHONPATH="$RUNNER_TEMP/probe" python3 -B monitoring/api_check.py
           docker run --rm --network none -v "$PWD/monitoring:/checks:ro" --entrypoint /bin/promtool "$PROMETHEUS_IMAGE" test rules /checks/api-tests.json
-          docker pull "$LOKI_IMAGE"
-          docker pull "$ALLOY_IMAGE"
           docker run --rm --network none --read-only --tmpfs /tmp:rw,size=16m \
             -v "$PWD/monitoring:/etc/prometheus:ro" --entrypoint /bin/promtool \
             "$PROMETHEUS_IMAGE" check config /etc/prometheus/prometheus.yml
@@ -93,7 +98,6 @@ jobs:
       - name: Verify actual monitoring stack with persistent test volumes
         if: steps.scope.outputs.release_only != 'true'
         run: |
-          docker compose --env-file monitoring/images.env -f monitoring/compose.yml pull
           python3 -B monitoring/integration.py
 
       - name: Validate Caddyfile
