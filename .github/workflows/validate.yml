@@ -6,6 +6,10 @@ on:
     branches:
       - main
 
+concurrency:
+  group: infra-checks-${{ github.event.pull_request.number || github.run_id }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
 jobs:
   validate:
     runs-on: ubuntu-latest
@@ -17,17 +21,32 @@ jobs:
       BLOG_ENV_FILE: env/blog.env.example
       ADMIN_APP_ENV_FILE: env/admin-app.env.example
       SHOP_ENV_FILE: env/shop.env.example
-      SHOP_IMAGE: local/shop:validation-only
     steps:
       - name: Checkout
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 2
+          persist-credentials: false
 
       - name: Use pinned Python test runtime
         uses: actions/setup-python@v5
         with:
           python-version: '3.12'
 
+      - name: Check release scope against the PR base
+        id: scope
+        env:
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+        run: python3 -B scripts/validate-release-scope.py
+
+      - name: Verify Blue/Green image release
+        if: steps.scope.outputs.release_only == 'true'
+        run: |
+          python3 -B scripts/verify-deployed-images.py --pins-only
+          PYTHONPATH=tests python3 -B -m unittest test_release_validation_scope test_blue_green test_deployed_images test_shop_pilot_infra test_public_seo
+
       - name: Validate backup and deployment safeguards
+        if: steps.scope.outputs.release_only != 'true'
         run: |
           pg_pin="$(sed -n 's/^POSTGRES_IMAGE=//p' versions/production.env)"
           [[ "$pg_pin" =~ ^postgres@sha256:[0-9a-f]{64}$ ]] || exit 1
@@ -43,6 +62,7 @@ jobs:
         run: docker compose --env-file versions/production.env -f docker-compose.prod.yml config -q
 
       - name: Resolve pinned monitoring images for CI
+        if: steps.scope.outputs.release_only != 'true'
         run: |
           docker compose --env-file monitoring/images.env -f monitoring/compose.yml config -q
           . monitoring/images.env
@@ -52,6 +72,7 @@ jobs:
           done
 
       - name: Validate isolated monitoring
+        if: steps.scope.outputs.release_only != 'true'
         run: |
           docker pull "$PROMETHEUS_IMAGE"
           python3 -m pip install --no-deps --target "$RUNNER_TEMP/probe" prometheus-client==0.23.1
@@ -70,11 +91,13 @@ jobs:
             "$ALLOY_IMAGE" validate /etc/alloy/config.alloy
 
       - name: Verify actual monitoring stack with persistent test volumes
+        if: steps.scope.outputs.release_only != 'true'
         run: |
           docker compose --env-file monitoring/images.env -f monitoring/compose.yml pull
           python3 -B monitoring/integration.py
 
       - name: Validate Caddyfile
+        if: steps.scope.outputs.release_only != 'true'
         run: |
           image="$(python3 scripts/verify-deployed-images.py --print-pin CADDY_IMAGE)"
           [[ "$image" =~ ^caddy@sha256:[0-9a-f]{64}$ ]] || exit 1
