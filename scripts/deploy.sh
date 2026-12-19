@@ -171,10 +171,12 @@ python3 "${ROOT_DIR}/scripts/verify-deployed-images.py" --pins-only
 python3 "${ROOT_DIR}/scripts/check-ingress-network.py" "${PROJECT_NAME}_api_ingress"
 export APP_DIR COMPOSE_PROJECT_NAME="${PROJECT_NAME}"
 if [[ "${REQUIRED_SCOPE}" == caddy-only ]]; then
-  cmp -s "${PREVIOUS_RELEASE}/docker-compose.prod.yml" "${COMPOSE_FILE}" || {
-    echo 'Caddy-only release requires unchanged Compose configuration.' >&2
-    exit 1
-  }
+  if ! cmp -s "${PREVIOUS_RELEASE}/docker-compose.prod.yml" "${COMPOSE_FILE}"; then
+    python3 "${ROOT_DIR}/scripts/validate-caddy-media-mount.py" \
+      "${PREVIOUS_RELEASE}/docker-compose.prod.yml" "${COMPOSE_FILE}"
+    # The compatible backend must publish master images before Caddy switches.
+    compose exec -T backend python -m app.services.published_barber_media
+  fi
   compose exec -T caddy caddy validate --config - --adapter caddyfile < caddy/Caddyfile
   if ! compose up -d --no-deps --pull never --wait --wait-timeout 90 caddy ||
      ! bash scripts/verify-release-runtime.sh "${ROOT_DIR}"; then
