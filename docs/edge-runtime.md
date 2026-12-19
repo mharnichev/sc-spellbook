@@ -103,6 +103,15 @@ maintenance window for this and the preceding legacy API update.
    The frontend requests only variants announced by the backend. Until a
    product's variants are published, it uses the original URL.
 
+A replacement upload gets a new filename. The display URL includes the
+encoder version and width in its path. Keep published filenames immutable.
+When changing the encoder, publish a new version and update the Caddy path
+and frontend together. Old pages can still request the original master
+width URLs during rollout. Caddy serves the home revision marker on the
+internal listener only. A changed marker bypasses the old home snapshot.
+The catalogue checks the publication directory timestamp alongside its
+database revision. Do not copy different bytes over an existing upload.
+
 The existing scheduler owns backfill. It processes one new image at a time
 with a one-second pause and checks again after five minutes. New uploads
 publish their variants before returning. Publication writes files atomically

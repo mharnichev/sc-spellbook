@@ -65,6 +65,8 @@ http://:{port} {{
             target = public / file
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_text('variant-' + target.stem if '/variants/' in file or '/product-variants/' in file else 'fixture')
+        cls.marker = public / 'published-test/barbers.revision'
+        cls.marker.write_text('a' * 64)
         caddy_image = os.environ.get(
             'CADDY_TEST_IMAGE',
             'caddy@sha256:af32e97399febea808609119bb21544d0265c58a02836576e32a2d082c262c17',
@@ -116,6 +118,13 @@ http://:{port} {{
             self.assertIn('public-site|', self.request(path).stdout)
         self.assertIn('public-site|', self.request('/about', body='x').stdout)
 
+    def test_internal_revision_tracks_publication_without_an_api_call(self):
+        for generation in ('a', 'b'):
+            self.marker.write_text(generation * 64)
+            result = subprocess.check_output(['docker', 'exec', self.name, 'wget', '-qO-', '-T', '2',
+                                              'http://127.0.0.1:8000/internal/barbers.revision'], text=True)
+            self.assertEqual(result, generation * 64)
+
     def test_published_media_never_reaches_an_upstream(self):
         photo = '/media/barbers/test-0123456789abcdef0123456789abcdef.webp'
         for path in (photo, *(photo + '?width=' + str(w) for w in (160, 480, 800, 1200))):
@@ -125,6 +134,10 @@ http://:{port} {{
                 self.assertIn('Content-Type: image/webp', response.stderr)
                 self.assertIn('max-age=60', response.stderr)
                 self.assertNotIn('X-Fixture-Upstream:', response.stderr)
+        for width in (160, 480, 800, 1200):
+            response = self.request('/media/display/v2/' + photo.removeprefix('/media/') + f'/{width}.webp')
+            self.assertEqual(response.stdout, f'variant-{width}')
+            self.assertIn('max-age=60', response.stderr)
         avatar = '/media/barbers/avatars/avatar-0123456789abcdef0123456789abcdef.webp'
         self.assertEqual(self.request(avatar).stdout, 'fixture')
         self.assertEqual(self.request(avatar + '?width=160').stdout, 'variant-160')
@@ -250,7 +263,7 @@ http://:{port} {{
         for host in ('soulcuts.com.ua', 'admin.soulcuts.com.ua', 'api.soulcuts.com.ua'):
             for width in (320, 640, 1440):
                 with self.subTest(host=host, width=width):
-                    result = self.request(image + '?width=' + str(width) + '&v=1', host)
+                    result = self.request('/media/display/v1/' + image.removeprefix('/media/') + '/' + str(width) + '.webp', host)
                     self.assertEqual(result.stdout, 'variant-' + str(width))
                     self.assertIn('Content-Type: image/webp', result.stderr)
                     self.assertIn('max-age=31536000, immutable', result.stderr)

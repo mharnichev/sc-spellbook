@@ -53,6 +53,11 @@ http://:8000 {
 	@shop_manifest path /shop/sitemap-manifest.json
 	reverse_proxy @blog_manifest {vars.blog}
 	reverse_proxy @shop_manifest {vars.shop}
+	handle /internal/barbers.revision {
+		root * /srv/published-media
+		rewrite * /barbers.revision
+		file_server
+	}
 	reverse_proxy /api/v1/* {vars.api}
 }
 
@@ -80,6 +85,34 @@ http://:8000 {
 	# Uploaded media is served only from published files, including missing-file responses.
 	handle /media/* {
 		route {
+			@display_barber {
+				method GET HEAD
+				path_regexp display_barber ^/media/display/v2/barbers/(?:avatars/)?([a-z0-9_-]+-[0-9a-f]{32}\.(?:webp|jpg|png))/(160|480|800|1200)\.webp$
+			}
+			handle @display_barber {
+				header Content-Security-Policy "sandbox; default-src 'none'; frame-ancestors 'none'"
+				header {
+					Cache-Control "public, max-age=60, must-revalidate"
+					match status 2xx 304
+				}
+				root * /srv/published-media
+				rewrite * /variants/{re.display_barber.1}/{re.display_barber.2}.webp
+				file_server
+			}
+			@display_product {
+				method GET HEAD
+				path_regexp display_product ^/media/display/v1/((?:products|images)/(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+\.(?:webp|jpe?g|png))/(160|320|640|960|1440)\.webp$
+			}
+			handle @display_product {
+				header Content-Security-Policy "sandbox; default-src 'none'; frame-ancestors 'none'"
+				header {
+					Cache-Control "public, max-age=31536000, immutable"
+					match status 2xx 304
+				}
+				root * /srv/published-media
+				rewrite * /product-variants/media/{re.display_product.1}/{re.display_product.2}.webp
+				file_server
+			}
 			@barber_media {
 				method GET HEAD
 				path /media/barbers/*
@@ -154,36 +187,6 @@ http://:8000 {
 					header @digest {
 						Cache-Control "public, max-age=31536000, immutable"
 						match status 2xx 304
-					}
-					@image160 query width=160
-					handle @image160 {
-						rewrite * /product-variants{http.request.uri.path}/160.webp
-						root * /srv/published-media
-						file_server
-					}
-					@image320 query width=320
-					handle @image320 {
-						rewrite * /product-variants{http.request.uri.path}/320.webp
-						root * /srv/published-media
-						file_server
-					}
-					@image640 query width=640
-					handle @image640 {
-						rewrite * /product-variants{http.request.uri.path}/640.webp
-						root * /srv/published-media
-						file_server
-					}
-					@image960 query width=960
-					handle @image960 {
-						rewrite * /product-variants{http.request.uri.path}/960.webp
-						root * /srv/published-media
-						file_server
-					}
-					@image1440 query width=1440
-					handle @image1440 {
-						rewrite * /product-variants{http.request.uri.path}/1440.webp
-						root * /srv/published-media
-						file_server
 					}
 					@unknown_width query width=*
 					respond @unknown_width 404
