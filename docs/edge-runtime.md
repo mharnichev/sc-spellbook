@@ -34,7 +34,8 @@ single supervised process. No PostgreSQL restart or migration is involved.
   can admit up to twice the per-process threshold. Check shared ingress limits.
 - Check that uploads/products and uploads/images contain only public media.
   They must not contain symlinks. Caddy reads these trees read-only.
-  Master photo transformations and protected routes stay upstream.
+  Active master photos are published separately under `.published-media`.
+  Passport images and other private uploads must never be published there.
 - Frontend containers copy only .output/public to their own volume on startup.
   Keep a single writer per volume. The current symlink changes atomically.
   Only fingerprinted Nuxt assets can be read from the previous generation.
@@ -87,6 +88,35 @@ maintenance window for this and the preceding legacy API update.
    On subsequent releases, failed primary replacement restores previous image
    pins while green serves. After acceptance, a rollback is another image-only
    release with the previous compatible digests. Never replay a client write.
+
+## Published media rollout
+
+1. Ship the compatible backend image first with the existing Caddy and Compose
+   configuration. The scheduler publishes active master images and backfills
+   product variants incrementally. Originals remain available.
+2. With the deployed image pins unchanged, use `caddy-only` for the Caddy
+   configuration and the single read-only `.published-media` mount. The
+   preflight publishes current master images before replacing Caddy. It rejects
+   any other Compose changes. Verify originals, responsive widths and a private
+   path on the public and admin hosts.
+3. Ship the frontend images using `blue-green` with Caddy and Compose unchanged.
+   The frontend requests only variants announced by the backend. Until a
+   product's variants are published, it uses the original URL.
+
+A replacement upload gets a new filename. The display URL includes the
+encoder version and width in its path. Keep published filenames immutable.
+When changing the encoder, publish a new version and update the Caddy path
+and frontend together. Old pages can still request the original master
+width URLs during rollout. Caddy serves the home revision marker on the
+internal listener only. A changed marker bypasses the old home snapshot.
+The catalogue checks the publication directory timestamp alongside its
+database revision. Do not copy different bytes over an existing upload.
+
+The existing scheduler owns backfill. It processes one new image at a time
+with a one-second pause and checks again after five minutes. New uploads
+publish their variants before returning. Publication writes files atomically
+and publishes the manifest last. No database migration is required. Roll back
+the frontend first, then Caddy, before rolling back the backend.
 
 ## Interrupted release
 

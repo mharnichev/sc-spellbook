@@ -33,6 +33,7 @@ services:
       - ./caddy/Caddyfile:/etc/caddy/Caddyfile:ro
       - /opt/soulcuts/data/uploads/products:/srv/media/products:ro
       - /opt/soulcuts/data/uploads/images:/srv/media/images:ro
+      - /opt/soulcuts/data/uploads/.published-media:/srv/published-media:ro
       - /opt/soulcuts/routing:/routing:ro
       - caddy_data:/data
       - caddy_config:/config

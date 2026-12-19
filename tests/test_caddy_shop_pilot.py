@@ -16,7 +16,7 @@ class CaddyPilotTests(unittest.TestCase):
     def setUpClass(cls):
         cls.temp = tempfile.TemporaryDirectory()
         cls.name = 'shop-pilot-caddy-' + uuid.uuid4().hex[:12]
-        source = (ROOT / 'caddy/Caddyfile').read_text()
+        source = (ROOT / 'caddy/Caddyfile').read_text().replace('/srv/published-media', '/srv/published-test')
         for host in ('www.soulcuts.com.ua', 'soulcuts.com.ua', 'admin.soulcuts.com.ua', 'api.soulcuts.com.ua'):
             source = source.replace('\n' + host + ' {', '\nhttp://' + host + ':18080 {')
         for index, upstream in enumerate(('public-site:3000', 'blog:3000', 'admin-app:3000', 'shop:3000', 'api-ingress-backend:8000')):
@@ -51,10 +51,22 @@ http://:{port} {{
         for file in ('site/current/about/index.html', 'blog/current/blog/index.html',
                      'shop/current/shop/_nuxt/12345678.js', 'shop/previous/shop/_nuxt/abcdefgh.js',
                      'shop/current/shop/_nuxt/builds/latest.json', 'admin/current/manifest.webmanifest',
-                     'media/products/test/900-' + 'a' * 64 + '.webp', 'media/products/test/private.txt'):
+                     'media/products/test/900-' + 'a' * 64 + '.webp', 'media/products/test/private.txt',
+                     'published-test/original/media/barbers/test-0123456789abcdef0123456789abcdef.webp',
+                     'published-test/variants/test-0123456789abcdef0123456789abcdef.webp/160.webp',
+                     'published-test/variants/test-0123456789abcdef0123456789abcdef.webp/480.webp',
+                     'published-test/variants/test-0123456789abcdef0123456789abcdef.webp/800.webp',
+                     'published-test/variants/test-0123456789abcdef0123456789abcdef.webp/1200.webp',
+                     'published-test/original/media/barbers/avatars/avatar-0123456789abcdef0123456789abcdef.webp',
+                     'published-test/variants/avatar-0123456789abcdef0123456789abcdef.webp/160.webp',
+                     'published-test/product-variants/media/products/test/900-' + 'a' * 64 + '.webp/320.webp',
+                     'published-test/product-variants/media/products/test/900-' + 'a' * 64 + '.webp/640.webp',
+                     'published-test/product-variants/media/products/test/900-' + 'a' * 64 + '.webp/1440.webp'):
             target = public / file
             target.parent.mkdir(parents=True, exist_ok=True)
-            target.write_text('fixture')
+            target.write_text('variant-' + target.stem if '/variants/' in file or '/product-variants/' in file else 'fixture')
+        cls.marker = public / 'published-test/barbers.revision'
+        cls.marker.write_text('a' * 64)
         caddy_image = os.environ.get(
             'CADDY_TEST_IMAGE',
             'caddy@sha256:af32e97399febea808609119bb21544d0265c58a02836576e32a2d082c262c17',
@@ -102,10 +114,41 @@ http://:{port} {{
             self.assertEqual(response.stdout, 'fixture')
             self.assertIn('max-age=31536000, immutable', response.stderr)
         self.assertEqual(self.request('/manifest.webmanifest', 'admin.soulcuts.com.ua').stdout, 'fixture')
-        for path in ('/media/products/test/private.txt', '/media/barbers/test.webp?width=160',
-                     '/manifest.webmanifest', '/about/other'):
+        for path in ('/manifest.webmanifest', '/about/other'):
             self.assertIn('public-site|', self.request(path).stdout)
         self.assertIn('public-site|', self.request('/about', body='x').stdout)
+
+    def test_internal_revision_tracks_publication_without_an_api_call(self):
+        for generation in ('a', 'b'):
+            self.marker.write_text(generation * 64)
+            result = subprocess.check_output(['docker', 'exec', self.name, 'wget', '-qO-', '-T', '2',
+                                              'http://127.0.0.1:8000/internal/barbers.revision'], text=True)
+            self.assertEqual(result, generation * 64)
+
+    def test_published_media_never_reaches_an_upstream(self):
+        photo = '/media/barbers/test-0123456789abcdef0123456789abcdef.webp'
+        for path in (photo, *(photo + '?width=' + str(w) for w in (160, 480, 800, 1200))):
+            with self.subTest(path=path):
+                response = self.request(path)
+                self.assertEqual(response.stdout, 'variant-' + path.split('=')[-1] if '?' in path else 'fixture')
+                self.assertIn('Content-Type: image/webp', response.stderr)
+                self.assertIn('max-age=60', response.stderr)
+                self.assertNotIn('X-Fixture-Upstream:', response.stderr)
+        for width in (160, 480, 800, 1200):
+            response = self.request('/media/display/v2/' + photo.removeprefix('/media/') + f'/{width}.webp')
+            self.assertEqual(response.stdout, f'variant-{width}')
+            self.assertIn('max-age=60', response.stderr)
+        avatar = '/media/barbers/avatars/avatar-0123456789abcdef0123456789abcdef.webp'
+        self.assertEqual(self.request(avatar).stdout, 'fixture')
+        self.assertEqual(self.request(avatar + '?width=160').stdout, 'variant-160')
+        for path in ('/media/products/test/private.txt', '/media/products/missing.webp',
+                     '/media/barbers/passports/photo.webp', photo + '?width=999',
+                     '/media/barbers/missing.webp'):
+            with self.subTest(path=path):
+                response = self.request(path, check=False)
+                self.assertNotEqual(response.returncode, 0)
+                self.assertIn('404', response.stderr)
+                self.assertNotIn('X-Fixture-Upstream:', response.stderr)
 
     def test_shop_and_blog_prefixes_not_stripped(self):
         for path, upstream in [('/en/shop/', 'shop'), ('/en/blog/posts/story', 'blog'),
@@ -215,40 +258,33 @@ http://:{port} {{
                          '/api/v1/public/shop-promotions/private', '/api/v1/backoffice/shop-promotions'):
             self.assertTrue(self.request(neighbor).stdout.startswith('public-site|'))
 
-    def test_admin_product_media_reaches_existing_backend_without_rewriting(self):
-        for path in ('/media/products/processed.webp', '/media/products/nested/photo.webp?version=1'):
-            with self.subTest(path=path):
-                result = self.request(path, 'admin.soulcuts.com.ua')
-                self.assertEqual(result.stdout, f'api-ingress-backend|{path}||127.0.0.1')
-                self.assertIn('Cache-Control: no-store, private', result.stderr)
-                self.assertIn('X-Content-Type-Options: nosniff', result.stderr)
-                self.assertIn("Content-Security-Policy: sandbox; default-src 'none'; frame-ancestors 'none'", result.stderr)
+    def test_media_is_served_by_caddy_on_all_hosts(self):
+        image = '/media/products/test/900-' + 'a' * 64 + '.webp'
+        for host in ('soulcuts.com.ua', 'admin.soulcuts.com.ua', 'api.soulcuts.com.ua'):
+            for width in (320, 640, 1440):
+                with self.subTest(host=host, width=width):
+                    result = self.request('/media/display/v1/' + image.removeprefix('/media/') + '/' + str(width) + '.webp', host)
+                    self.assertEqual(result.stdout, 'variant-' + str(width))
+                    self.assertIn('Content-Type: image/webp', result.stderr)
+                    self.assertIn('max-age=31536000, immutable', result.stderr)
+                    self.assertNotIn('X-Fixture-Upstream:', result.stderr)
+            for path in ('/media/products/missing.webp', '/media/barbers/passports/photo.webp',
+                         image + '?width=999'):
+                result = self.request(path, host, check=False)
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn('404', result.stderr)
+                self.assertNotIn('X-Fixture-Upstream:', result.stderr)
 
-    def test_admin_missing_product_media_preserves_backend_404(self):
-        result = self.request('/media/products/missing.webp', 'admin.soulcuts.com.ua', check=False)
-        self.assertNotEqual(result.returncode, 0)
-        self.assertIn('404', result.stderr)
-        self.assertNotIn('admin-app|', result.stdout)
-
-    def test_admin_product_media_head_and_mutation_boundaries(self):
-        for method, upstream in [('HEAD', 'api-ingress-backend'), ('POST', 'admin-app'),
-                                 ('PUT', 'admin-app'), ('DELETE', 'admin-app')]:
-            with self.subTest(method=method):
-                wire = (f'{method} /media/products/photo.webp HTTP/1.1\r\n'
-                        'Host: admin.soulcuts.com.ua\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
-                # Keep the request socket open until the proxy can finish its response.
-                result = subprocess.run(['docker', 'exec', '-i', self.name, 'sh', '-c',
-                                         '{ cat; sleep 1; } | nc -w 2 127.0.0.1 18080'], input=wire, capture_output=True,
-                                        text=True, check=True, timeout=5)
-                self.assertIn(f'X-Fixture-Upstream: {upstream}', result.stdout)
-                if method == 'HEAD':
-                    self.assertNotIn('api-ingress-backend|', result.stdout)
-
-    def test_admin_media_fix_does_not_route_other_paths_to_backend(self):
-        for path in ('/media/barbers/passports/example.webp', '/media/products-archive/photo.webp',
-                     '/products', '/_nuxt/app.js'):
-            with self.subTest(path=path):
-                self.assertTrue(self.request(path, 'admin.soulcuts.com.ua').stdout.startswith('admin-app|'))
+    def test_media_head_and_mutation_boundaries(self):
+        image = '/media/products/test/900-' + 'a' * 64 + '.webp'
+        for method in ('HEAD', 'POST', 'PUT', 'DELETE'):
+            wire = (f'{method} {image} HTTP/1.1\r\n'
+                    'Host: admin.soulcuts.com.ua\r\nContent-Length: 0\r\nConnection: close\r\n\r\n')
+            result = subprocess.run(['docker', 'exec', '-i', self.name, 'sh', '-c',
+                                     '{ cat; sleep 1; } | nc -w 2 127.0.0.1 18080'], input=wire, capture_output=True,
+                                    text=True, check=True, timeout=5)
+            self.assertNotIn('X-Fixture-Upstream:', result.stdout)
+            self.assertIn('200' if method == 'HEAD' else '404', result.stdout)
 
 
 if __name__ == '__main__':

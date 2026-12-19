@@ -53,6 +53,11 @@ http://:8000 {
 	@shop_manifest path /shop/sitemap-manifest.json
 	reverse_proxy @blog_manifest {vars.blog}
 	reverse_proxy @shop_manifest {vars.shop}
+	handle /internal/barbers.revision {
+		root * /srv/published-media
+		rewrite * /barbers.revision
+		file_server
+	}
 	reverse_proxy /api/v1/* {vars.api}
 }
 
@@ -73,6 +78,124 @@ http://:8000 {
 		header_up -CF-Connecting-IP
 		header_up -X-Real-IP
 		header_up -Forwarded
+	}
+}
+
+(published_media) {
+	# Uploaded media is served only from published files, including missing-file responses.
+	handle /media/* {
+		route {
+			@display_barber {
+				method GET HEAD
+				path_regexp display_barber ^/media/display/v2/barbers/(?:avatars/)?([a-z0-9_-]+-[0-9a-f]{32}\.(?:webp|jpg|png))/(160|480|800|1200)\.webp$
+			}
+			handle @display_barber {
+				header Content-Security-Policy "sandbox; default-src 'none'; frame-ancestors 'none'"
+				header {
+					Cache-Control "public, max-age=60, must-revalidate"
+					match status 2xx 304
+				}
+				root * /srv/published-media
+				rewrite * /variants/{re.display_barber.1}/{re.display_barber.2}.webp
+				file_server
+			}
+			@display_product {
+				method GET HEAD
+				path_regexp display_product ^/media/display/v1/((?:products|images)/(?:[a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+\.(?:webp|jpe?g|png))/(160|320|640|960|1440)\.webp$
+			}
+			handle @display_product {
+				header Content-Security-Policy "sandbox; default-src 'none'; frame-ancestors 'none'"
+				header {
+					Cache-Control "public, max-age=31536000, immutable"
+					match status 2xx 304
+				}
+				root * /srv/published-media
+				rewrite * /product-variants/media/{re.display_product.1}/{re.display_product.2}.webp
+				file_server
+			}
+			@barber_media {
+				method GET HEAD
+				path /media/barbers/*
+			}
+			handle @barber_media {
+				route {
+					header Content-Security-Policy "sandbox; default-src 'none'; frame-ancestors 'none'"
+					header {
+						Cache-Control "public, max-age=60, must-revalidate"
+						match status 2xx 304
+					}
+
+					@width160 {
+						path_regexp barber160 ^/media/barbers/(?:avatars/)?([a-z0-9_-]+-[0-9a-f]{32}\.(webp|jpg|png))$
+						query width=160
+					}
+					handle @width160 {
+						rewrite * /variants/{re.barber160.1}/160.webp
+						root * /srv/published-media
+						file_server
+					}
+
+					@width480 {
+						path_regexp barber480 ^/media/barbers/([a-z0-9_-]+-[0-9a-f]{32}\.(webp|jpg|png))$
+						query width=480
+					}
+					handle @width480 {
+						rewrite * /variants/{re.barber480.1}/480.webp
+						root * /srv/published-media
+						file_server
+					}
+
+					@width800 {
+						path_regexp barber800 ^/media/barbers/([a-z0-9_-]+-[0-9a-f]{32}\.(webp|jpg|png))$
+						query width=800
+					}
+					handle @width800 {
+						rewrite * /variants/{re.barber800.1}/800.webp
+						root * /srv/published-media
+						file_server
+					}
+
+					@width1200 {
+						path_regexp barber1200 ^/media/barbers/([a-z0-9_-]+-[0-9a-f]{32}\.(webp|jpg|png))$
+						query width=1200
+					}
+					handle @width1200 {
+						rewrite * /variants/{re.barber1200.1}/1200.webp
+						root * /srv/published-media
+						file_server
+					}
+
+					@unsupported_width query width=*
+					respond @unsupported_width 404
+					root * /srv/published-media/original
+					file_server
+				}
+			}
+
+			@public_upload {
+				method GET HEAD
+				path_regexp uploaded ^/media/(products|images)/([a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+\.(webp|jpe?g|png|avif|gif)$
+			}
+			handle @public_upload {
+				route {
+					header Content-Security-Policy "sandbox; default-src 'none'; frame-ancestors 'none'"
+					header {
+						Cache-Control "public, max-age=3600"
+						match status 2xx 304
+					}
+					@digest path_regexp digest ^/media/products/([a-zA-Z0-9_-]+/)*([0-9]+-)?[a-f0-9]{64}\.webp$
+					header @digest {
+						Cache-Control "public, max-age=31536000, immutable"
+						match status 2xx 304
+					}
+					@unknown_width query width=*
+					respond @unknown_width 404
+					root * /srv
+					file_server
+				}
+			}
+			respond 404
+		}
 	}
 }
 
@@ -199,25 +322,8 @@ soulcuts.com.ua {
 	import slot api backend api-ingress-backend:8000 api-ingress-green:8000
 	import security_headers
 
-	@uploaded {
-		method GET HEAD
-		path_regexp uploaded ^/media/(products|images)/([a-zA-Z0-9_-]+/)*[a-zA-Z0-9_-]+\.(webp|jpe?g|png|avif|gif)$
-		file {
-			root /srv
-			try_files {path}
-		}
-	}
-	handle @uploaded {
-		route {
-			header Content-Security-Policy "sandbox; default-src 'none'; frame-ancestors 'none'"
-			header Cache-Control "public, max-age=3600"
-			@digest path_regexp digest "^/media/products/([a-zA-Z0-9_-]+/)*([0-9]+-)?[a-f0-9]{64}\.webp$"
-			header @digest Cache-Control "public, max-age=31536000, immutable"
-			file_server {
-				root /srv
-			}
-		}
-	}
+	import published_media
+
 	import site_html
 	import blog_html
 	import public_files site ^/(_nuxt/|fonts/|brand-logos/|videos/|soulcuts-bot-qr|((en/)?(about|blog-faq|terms|careers|contacts|znyzhka-dlia-zsu)/_payload))[^?]*\.(js|css|wasm|json|svg|ico|woff2?|ttf|png|webp|avif|jpe?g|mp4|webm)$ /
@@ -286,14 +392,7 @@ admin.soulcuts.com.ua {
 	import slot api backend api-ingress-backend:8000 api-ingress-green:8000
 	import security_headers
 	import public_files admin ^/(_nuxt/|icons/|onboarding/|manifest).*\.(js|css|wasm|json|webmanifest|svg|ico|woff2?|ttf|png|webp|avif|jpe?g|mp4|webm)$ /
-	@product_media {
-		method GET HEAD
-		path /media/products/*
-	}
-	handle @product_media {
-		header >Content-Security-Policy "sandbox; default-src 'none'; frame-ancestors 'none'"
-		import direct_api
-	}
+	import published_media
 	@browser_api path /api/v1 /api/v1/*
 	handle @browser_api {
 		import direct_api
@@ -306,5 +405,8 @@ admin.soulcuts.com.ua {
 api.soulcuts.com.ua {
 	import slot api backend api-ingress-backend:8000 api-ingress-green:8000
 	import security_headers
-	import direct_api
+	route {
+		import published_media
+		import direct_api
+	}
 }
