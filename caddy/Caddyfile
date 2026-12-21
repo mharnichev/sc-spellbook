@@ -58,7 +58,19 @@ http://:8000 {
 		rewrite * /barbers.revision
 		file_server
 	}
-	reverse_proxy /api/v1/* {vars.api}
+	route /api/v1/* {
+		# Only Shop SSR forwards the edge-resolved address for public catalog reads.
+		@shop_read {
+			method GET
+			path /api/v1/public/products /api/v1/public/products/* /api/v1/public/categories /api/v1/public/categories/* /api/v1/public/brands /api/v1/public/brands/*
+			header X-Shop-Client-IP *
+		}
+		reverse_proxy @shop_read {vars.api} {
+			header_up X-Forwarded-For {http.request.header.X-Shop-Client-IP}
+			header_up -X-Shop-Client-IP
+		}
+		reverse_proxy {vars.api}
+	}
 }
 
 (direct_api) {
@@ -75,6 +87,7 @@ http://:8000 {
 	reverse_proxy {vars.api} {
 		import origin_transport
 		header_up X-Forwarded-For {client_ip}
+		header_up -X-Shop-Client-IP
 		header_up -CF-Connecting-IP
 		header_up -X-Real-IP
 		header_up -Forwarded
@@ -367,6 +380,7 @@ soulcuts.com.ua {
 	@shop path /shop/* /en/shop/*
 	handle @shop {
 		reverse_proxy {vars.shop} {
+			header_up X-Shop-Client-IP {client_ip}
 			import origin_transport
 		}
 	}
