@@ -30,6 +30,7 @@ class CaddyPilotTests(unittest.TestCase):
  respond /media/products/missing.webp "missing" 404"""
             elif label == 'shop':
                 fixture = f"""
+ header /shop/products/fixture X-Fixture-Source "{{http.request.header.X-Shop-Client-IP}}"
  header /shop/favorites X-Robots-Tag "noindex, nofollow"
  header /shop/contacts Cache-Control "public, no-cache"
  header /shop/contacts Referrer-Policy "same-origin"
@@ -240,6 +241,17 @@ http://:{port} {{
                                       'CF-Connecting-IP: 198.51.100.17', 'X-Forwarded-For: 198.51.100.18'])
                 self.assertEqual(result.stdout, f'api-ingress-backend|{path}|Bearer synthetic|127.0.0.1')
                 self.assertIn('Cache-Control: no-store, private', result.stderr)
+
+    def test_only_internal_catalog_reads_use_the_resolved_shop_client(self):
+        path = '/api/v1/public/products/by-slug/fixture'
+        header = 'X-Shop-Client-IP: 192.0.2.17'
+        page = self.request('/shop/products/fixture', headers=[header])
+        self.assertIn('X-Fixture-Source: 127.0.0.1', page.stderr)
+        self.assertEqual(self.request(path, headers=[header]).stdout, f'api-ingress-backend|{path}||127.0.0.1')
+        for resource, source in [(path, '192.0.2.17'), ('/api/v1/public/orders', '127.0.0.1')]:
+            output = subprocess.check_output(['docker', 'exec', self.name, 'wget', '-q', '-O', '-',
+                                              '--header', header, 'http://127.0.0.1:8000' + resource], text=True)
+            self.assertEqual(output, f'api-ingress-backend|{resource}||{source}')
 
     def test_shop_redirect_and_www_support_exception(self):
         result = self.request('/shop?x=1', check=False)

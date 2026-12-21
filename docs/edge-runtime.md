@@ -118,6 +118,23 @@ publish their variants before returning. Publication writes files atomically
 and publishes the manifest last. No database migration is required. Roll back
 the frontend first, then Caddy, before rolling back the backend.
 
+## Shop catalog reads
+
+Roll out the API, then Caddy, then Shop. Roll back in reverse order.
+No migration is required. Keep Shop and the Caddy port 8000 listener internal.
+The public proxy overwrites X-Shop-Client-IP with its resolved client address.
+Shop passes it only to internal catalog reads. The internal proxy uses that
+address for X-Forwarded-For on those GETs. Direct API traffic still uses the
+public proxy's client address. Never accept a browser-provided source header.
+
+The API counts product detail GETs by slug separately from search and list
+reads. The defaults are 480 and 180 requests per address respectively during
+a rolling 60-second window (PRODUCT_DETAIL_SOURCE_LIMIT, SEARCH_SOURCE_LIMIT,
+SOURCE_LIMIT_WINDOW_SECONDS). Both API workers share the PostgreSQL counters.
+Check both languages with and without cookies. A rate-limited product page
+must return 429 with Retry-After and no-store. Check API status and timing
+before changing thresholds. A genuine upstream outage must remain a 503.
+
 ## Interrupted release
 
 Stop further deployment attempts. Inspect the release lock PID, current link,
