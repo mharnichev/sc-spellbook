@@ -16,7 +16,11 @@ h = Histogram('soulcuts_http_request_duration_seconds', 'time',
 h.labels('/api/v1/products/{id}', 'GET', '2xx').observe(0.1)
 raw = generate_latest(registry).decode()
 clean = sanitize(raw)
-assert len(set(JOBS)) == 17
+assert len(set(JOBS)) == 22
+assert {name for name in JOBS if name.startswith('shop-notices-')} == {
+    'shop-notices-cleanup', 'shop-notices-attention', 'shop-notices-admin-telegram',
+    'shop-notices-sms', 'shop-notices-email',
+}
 lag = Histogram('soulcuts_event_loop_lag_seconds', 'lag', registry=registry)
 lag.observe(.01)
 acquire = Histogram('soulcuts_db_request_acquire_seconds', 'acquire', ['pool'], registry=registry)
@@ -45,6 +49,7 @@ for job, outcome in (
         continue
     raise AssertionError('accepted outcome on unrelated job')
 for invalid in (
+    'soulcuts_job_sql_statements_total{job="shop-notices-unknown"} 1',
     'soulcuts_job_sql_statements_total{job="unknown"} 1',
     'soulcuts_job_items_total{job="sms-queue-worker",outcome="secret"} 1',
     'soulcuts_job_polls_total{job="sms-queue-worker",result="busy",user="private"} 1',
