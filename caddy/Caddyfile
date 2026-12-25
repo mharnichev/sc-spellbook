@@ -357,6 +357,13 @@ soulcuts.com.ua {
 	handle @shop_api {
 		import direct_api
 	}
+	@shop_status_read {
+		method POST
+		path /api/v1/public/shop-status /api/v1/public/shop-status/bootstrap
+	}
+	handle @shop_status_read {
+		import direct_api
+	}
 	@shop_balance_login {
 		method POST
 		path /api/v1/shop-balance/login
