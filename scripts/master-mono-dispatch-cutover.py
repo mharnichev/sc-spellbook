@@ -16,7 +16,8 @@ import time
 
 SOURCE = '0200_receipt_expenses'
 HEAD = '0202_operating_costs'
-REVIEWED_CLOSURES = (5, 6, 25, 26, 27)
+REVIEWED_CLOSURES = (5, 6, 25, 26, 27, 31)
+EXTENDED_HISTORY = '8b916d374dc1cbc179a306b8219856c4fed169fd8d0b7c197e5df9d33a0249be'
 REVIEWED_HISTORY = '3d52a2224264778102862cec82f50298a8e2b24737fec161df540b38cd3f6d29'
 FLAG = 'MASTER_MONO_INVOICE_CREATE_ENABLED'
 POLL_FLAG = 'MONO_CHECKBOX_AUTO_ENABLED'
@@ -143,7 +144,8 @@ def verify_drain(before, after):
                 and snapshot['closure_orders'] == list(REVIEWED_CLOSURES)
                 and snapshot['conflicts'] == 0, 'Reviewed closures or quarantine baseline differs')
         require(snapshot['protected'].get('bound_history') == REVIEWED_HISTORY
-                and [row['id'] for row in snapshot['protected'].get('bound_stock') or []] == [23, 884],
+                and snapshot['protected'].get('extended_history') == EXTENDED_HISTORY
+                and [row['id'] for row in snapshot['protected'].get('bound_stock') or []] == [23, 61, 884],
                 'Reviewed POS history or stock coverage differs')
     for key in ('unresolved', 'requests', 'protected', 'compatibility', 'closure_orders', 'closures', 'conflicts'):
         require(before[key] == after[key], 'Dispatch or protected ledger changed during drain: ' + key)
@@ -177,7 +179,9 @@ ORDER_INTENT_FINGERPRINT_CTES = """order_intent_hashes AS MATERIALIZED (
 )"""
 
 
-def bound_history_sql():
+def bound_history_sql(*, legacy=False):
+    orders = '(25,26,27)' if legacy else '(25,26,27,31)'
+    requests = '(7,8,9)' if legacy else '(7,8,9,11)'
     # Pin the audited POS records independently of the legacy 3-6 and Shop 8 snapshots.
     tables = (
         'orders', 'order_items', 'inventory_movements', 'pos_checkout_intents',
@@ -192,16 +196,16 @@ def bound_history_sql():
     parts = []
     for table in tables:
         key = 'id' if table == 'orders' else 'order_id'
-        condition = f't.{key} IN (25,26,27)'
+        condition = f't.{key} IN {orders}'
         if table.startswith('master_mono_candidate') or table == 'master_mono_create_candidates':
-            condition = 't.request_id IN (7,8,9)'
+            condition = f't.request_id IN {requests}'
         if table == 'master_mono_expired_closures':
-            condition = 'TRUE'
+            condition = 't.order_id <> 31' if legacy else 'TRUE'
         if table == 'inventory_movements':
-            condition += ' OR t.order_item_id IN (SELECT id FROM public.order_items WHERE order_id IN (25,26,27))'
+            condition += f' OR t.order_item_id IN (SELECT id FROM public.order_items WHERE order_id IN {orders})'
         parts.append(f"SELECT '{table}' AS source, encode(sha256(convert_to(to_jsonb(t)::text,'UTF8')),'hex') AS h "
                      f"FROM public.{table} t WHERE {condition}")
-    parts.append("SELECT 'order_intents', row_hash FROM order_intent_hashes WHERE order_id IN (25,26,27)")
+    parts.append(f"SELECT 'order_intents', row_hash FROM order_intent_hashes WHERE order_id IN {orders}")
     return ("(SELECT encode(sha256(convert_to(string_agg(source || ':' || h, ',' "
             "ORDER BY source COLLATE \"C\", h COLLATE \"C\"),'UTF8')),'hex') FROM ("
             + " UNION ALL ".join(parts) + ") AS history)")
@@ -246,10 +250,11 @@ WHERE a.pid={pid} AND a.pid<>pg_backend_pid()
         )
 
     fields.extend(fingerprint(table, f't.{key} IN (3,4,5,6)') for table, key in groups)
-    fields.append("'bound_history'," + bound_history_sql())
+    fields.append("'bound_history'," + bound_history_sql(legacy=True))
+    fields.append("'extended_history'," + bound_history_sql())
     fields.append("'bound_stock', (SELECT json_agg(t ORDER BY id) FROM "
                   "(SELECT id,stock_quantity,reserved_quantity FROM public.products "
-                  "WHERE id IN (23,884)) t)")
+                  "WHERE id IN (23,61,884)) t)")
     fields.append("'stock',(SELECT json_agg(t ORDER BY id) FROM (SELECT id,stock_quantity,reserved_quantity FROM products WHERE id IN (248,277)) t)")
     order8 = [fingerprint('orders', 't.id = 8')]
     for table in (
