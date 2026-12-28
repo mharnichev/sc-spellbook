@@ -275,6 +275,8 @@ WHERE a.pid={pid} AND a.pid<>pg_backend_pid()
     fields.append("'shop_order_8',json_build_object(" + ','.join(order8) + ')')
     # Allow parallel scans for the full intent ledger within the original time budget.
     setup = ("BEGIN READ ONLY; SET LOCAL statement_timeout='8s'; "
+             # Avoid compiling the many history subqueries on every snapshot.
+             "SET LOCAL jit=off; "
              "SET LOCAL parallel_setup_cost=0; SET LOCAL parallel_tuple_cost=0; "
              "SET LOCAL min_parallel_table_scan_size=0;\n")
     return setup + "WITH " + ORDER_INTENT_FINGERPRINT_CTES + ", verified_lease AS MATERIALIZED (" + verified_lease + ")\n" + """SELECT json_build_object(
