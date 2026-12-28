@@ -123,6 +123,10 @@ class CutoverTests(unittest.TestCase):
             original = psql(check)
             self.assertRegex(original, r'^[a-f0-9]{64}$')
             for mutation in ("UPDATE master_mono_expired_closures SET evidence='changed'",
+                             "INSERT INTO master_mono_expired_closures (order_id) VALUES (31)",
+                             "INSERT INTO master_mono_candidate_conflicts (request_id) VALUES (11)",
+                             "INSERT INTO master_mono_payments (order_id) VALUES (31)",
+                             "INSERT INTO inventory_movements (order_id) VALUES (31)",
                              "UPDATE inventory_movements SET evidence='changed'",
                              "INSERT INTO master_mono_candidate_conflicts (request_id) VALUES (9)",
                              "INSERT INTO master_mono_payments (order_id) VALUES (27)",
@@ -182,20 +186,21 @@ class CutoverTests(unittest.TestCase):
 
     def test_drain_exempts_only_exact_pinned_historical_requests(self):
         protected = [{'id': 1, 'order_id': 3, 'hash': 'a'}, {'id': 2, 'order_id': 4, 'hash': 'b'}]
-        history = dict(bound_history=MODULE.REVIEWED_HISTORY, bound_stock=[{'id': 23}, {'id': 884}])
+        history = dict(bound_history=MODULE.REVIEWED_HISTORY, extended_history=MODULE.EXTENDED_HISTORY, bound_stock=[{'id': 23}, {'id': 61}, {'id': 884}])
         baseline = dict(head=MODULE.SOURCE, unresolved=protected, requests='all', protected=history, compatibility='same',
-                        closure_orders=[5, 6, 25, 26, 27], closures=5, conflicts=0, sessions=2)
+                        closure_orders=[5, 6, 25, 26, 27, 31], closures=6, conflicts=0, sessions=2)
         stopped = {**baseline, 'sessions': 0}
         MODULE.verify_drain(baseline, stopped)
-        for change in ({'closure_orders': [5, 6, 25, 26, 28]}, {'closures': 6}, {'conflicts': 1},
+        for change in ({'closure_orders': [5, 6, 25, 26, 28]}, {'closures': 7}, {'closures': 5}, {'conflicts': 1},
                        {'closure_orders': [5, 6], 'closures': 2},
                        {'protected': {**history, 'bound_history': '0' * 64}},
+                       {'protected': {**history, 'extended_history': '0' * 64}},
                        {'protected': {**history, 'bound_stock': [{'id': 23}]}}):
             with self.subTest(change=change), self.assertRaises(RuntimeError):
                 MODULE.verify_drain({**baseline, **change}, {**stopped, **change})
         with self.assertRaises(RuntimeError):
             MODULE.verify_drain(baseline, {**stopped, 'protected': {
-                **history, 'bound_stock': [{'id': 23, 'reserved_quantity': 1}, {'id': 884}]}})
+                **history, 'bound_stock': [{'id': 23}, {'id': 61, 'reserved_quantity': 1}, {'id': 884}]}})
         for change in ({'unresolved': protected + [{'id': 9, 'order_id': 10, 'hash': 'old-but-ambiguous'}]},
                        {'unresolved': [protected[0], {**protected[1], 'hash': 'changed'}]},
                        {'requests': 'fresh'}, {'protected': {'closures': 'changed'}},
@@ -332,9 +337,9 @@ class CutoverTests(unittest.TestCase):
                 return dict(head=MODULE.HEAD if self.target else MODULE.SOURCE, watermark='private timestamp',
                             sessions=2 if self.running else 0, requests=self.requests, lease_verified=True,
                             unresolved=[{'id': 1, 'order_id': 3, 'hash': 'a'}, {'id': 2, 'order_id': 4, 'hash': 'b'}],
-                            closures=5, closure_orders=[5, 6, 25, 26, 27], conflicts=0,
-                            protected={'orders': 'same', 'stock': 'same', 'bound_history': MODULE.REVIEWED_HISTORY,
-                                       'bound_stock': [{'id': 23}, {'id': 884}]}, compatibility='same')
+                            closures=6, closure_orders=[5, 6, 25, 26, 27, 31], conflicts=0,
+                            protected={'orders': 'same', 'stock': 'same', 'bound_history': MODULE.REVIEWED_HISTORY, 'extended_history': MODULE.EXTENDED_HISTORY,
+                                       'bound_stock': [{'id': 23}, {'id': 61}, {'id': 884}]}, compatibility='same')
 
             def run(self, command, data=None):
                 if self.failure and self.failure in command:
