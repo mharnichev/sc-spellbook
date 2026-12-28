@@ -141,7 +141,7 @@ class CutoverTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             result.stdout.strip(),
-            '0193_odesa_hours 0200_receipt_expenses',
+            '0200_receipt_expenses 0202_operating_costs',
         )
 
     def test_flag_edit_preserves_every_other_byte(self):
