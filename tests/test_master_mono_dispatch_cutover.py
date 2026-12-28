@@ -101,6 +101,8 @@ class CutoverTests(unittest.TestCase):
             FROM candidate,legacy;"""
 
             snapshot = MODULE.snapshot_sql()
+            self.assertTrue(snapshot.startswith("BEGIN READ ONLY; SET LOCAL statement_timeout='8s'; SET LOCAL jit=off;"))
+            self.assertTrue(snapshot.endswith("ROLLBACK;"))
             self.assertEqual(snapshot.count('FROM public.order_intents i'), 1)
             self.assertIn("'prepared_intents',(SELECT complete->>'hash' FROM order_intent_fingerprints)", snapshot)
             self.assertIn("'order_intents',(SELECT protected FROM order_intent_fingerprints)", snapshot)
