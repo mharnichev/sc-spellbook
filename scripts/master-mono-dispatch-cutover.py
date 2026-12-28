@@ -14,8 +14,8 @@ import tempfile
 import time
 
 
-SOURCE = '0193_odesa_hours'
-HEAD = '0200_receipt_expenses'
+SOURCE = '0200_receipt_expenses'
+HEAD = '0202_operating_costs'
 REVIEWED_CLOSURES = (5, 6, 25, 26, 27)
 REVIEWED_HISTORY = '3d52a2224264778102862cec82f50298a8e2b24737fec161df540b38cd3f6d29'
 FLAG = 'MASTER_MONO_INVOICE_CREATE_ENABLED'
