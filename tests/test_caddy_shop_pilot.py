@@ -253,6 +253,24 @@ http://:{port} {{
                                               '--header', header, 'http://127.0.0.1:8000' + resource], text=True)
             self.assertEqual(output, f'api-ingress-backend|{resource}||{source}')
 
+    def test_telegram_frame_exception_is_exact_document_only(self):
+        path = '/api/v1/public/telegram/booking-app'
+        headers = self.request(path + '?fixture=1', 'api.soulcuts.com.ua').stderr
+        self.assertIn('Content-Security-Policy: frame-ancestors https://web.telegram.org', headers)
+        self.assertNotIn('X-Frame-Options:', headers)
+        for host, neighbor in (
+            ('api.soulcuts.com.ua', path + '/'),
+            ('api.soulcuts.com.ua', path + '/assets/cy-grotesk-600.woff2'),
+            ('api.soulcuts.com.ua', path + '/visits'),
+            ('api.soulcuts.com.ua', path + '-other'),
+            ('api.soulcuts.com.ua', '/api/v1/public/health'),
+            ('soulcuts.com.ua', path),
+        ):
+            with self.subTest(host=host, path=neighbor):
+                headers = self.request(neighbor, host, check=False).stderr
+                self.assertIn('X-Frame-Options: DENY', headers)
+                self.assertNotIn('frame-ancestors https://web.telegram.org', headers)
+
     def test_shop_redirect_and_www_support_exception(self):
         result = self.request('/shop?x=1', check=False)
         self.assertIn('308', result.stderr)
