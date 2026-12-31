@@ -426,6 +426,11 @@ admin.soulcuts.com.ua {
 api.soulcuts.com.ua {
 	import slot api backend api-ingress-backend:8000 api-ingress-green:8000
 	import security_headers
+	@telegram_booking_document path /api/v1/public/telegram/booking-app
+	header @telegram_booking_document {
+		-X-Frame-Options
+		Content-Security-Policy "frame-ancestors https://web.telegram.org"
+	}
 	route {
 		import published_media
 		import direct_api
