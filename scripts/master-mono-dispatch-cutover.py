@@ -14,8 +14,8 @@ import tempfile
 import time
 
 
-SOURCE = '0200_receipt_expenses'
-HEAD = '0202_operating_costs'
+SOURCE = '0202_operating_costs'
+HEAD = '0203_pos_manual_cancel'
 REVIEWED_CLOSURES = (5, 6, 25, 26, 27, 31)
 EXTENDED_HISTORY = '8b916d374dc1cbc179a306b8219856c4fed169fd8d0b7c197e5df9d33a0249be'
 REVIEWED_HISTORY = '3d52a2224264778102862cec82f50298a8e2b24737fec161df540b38cd3f6d29'
