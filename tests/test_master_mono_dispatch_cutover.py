@@ -140,14 +140,14 @@ class CutoverTests(unittest.TestCase):
             subprocess.run([docker, 'stop', '--time', '5', container],
                            capture_output=True, text=True, timeout=15)
 
-    def test_schema_pair_targets_receipt_expenses_after_odesa_hours(self):
+    def test_schema_pair_targets_pos_manual_cancel_after_operating_costs(self):
         result = subprocess.run(
             [sys.executable, str(SCRIPT), 'schema-pair'], capture_output=True, text=True,
         )
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(
             result.stdout.strip(),
-            '0200_receipt_expenses 0202_operating_costs',
+            '0202_operating_costs 0203_pos_manual_cancel',
         )
 
     def test_flag_edit_preserves_every_other_byte(self):
